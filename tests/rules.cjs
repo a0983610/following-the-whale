@@ -1,0 +1,107 @@
+// 規則測試（M1～M16）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 10 秒
+// 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
+'use strict';
+const path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js');
+const K = Rules.K, only = process.argv.slice(2).map(s => s.toUpperCase()); let bad = 0, ran = 0;
+function test(id, name, fn) {
+  if (only.length && !only.includes(id)) return; ran++; const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(1) + 's';
+  try { const note = fn(); console.log(`✔ ${id} ${name}（${sec()}）${note ? '　' + note : ''}`); } catch (e) { if (!e.expected) { console.error(`測試自己壞了 ${id}：`, e); process.exit(2); } bad++; console.log(`✘ ${id} ${name}（${sec()}）\n    ${e.message}`); }
+}
+const ok = (c, m) => { if (!c) { const e = new Error(m); e.expected = true; throw e; } }, near = (a, b, d) => Math.abs(a - b) <= d;
+
+/* 一條又直又平、兩邊是牆的路；rocks 是圓柱 [x, z, 半徑] */
+function lane(o = {}) {
+  const hw = 8.5, rocks = o.rocks || [], height = x => Math.abs(x) < hw ? 0 : 40;
+  const hit = (x, y, z, r) => { let nx = 0, ny = 0, nz = 0; if (y < r) ny = 1; if (x + r > hw) nx = -1; if (x - r < -hw) nx = 1; for (const [a, b, R] of rocks) { const d = Math.hypot(x - a, z - b); if (d < R + r) { nx += (x - a) / d; nz += (z - b) / d; } } const l = Math.hypot(nx, ny, nz); return l ? { nx: nx / l, ny: ny / l, nz: nz / l } : null; };
+  return { L: 4000, end: 3990, CEIL: 10.5, seg: [{ a: 0, b: 50 }, { a: 50, b: 4000 }], start: { z: 8, h: 6 }, cx: () => 0, fy: () => 0, hw: () => hw, bendAt: () => 0, dropAt: () => 0, height, hit, wisps: o.wisps || [], shades: o.shades || [] };
+}
+const make = (o = {}, s = {}) => { const w = Rules.create(lane(o), { energy: 100 }); return Object.assign(w, { z: 100, y: 6, v: K.SPEED }, s); };
+/* 走 sec 秒；inp 可以是固定的，也可以每一步現算 */
+const go = (w, sec, inp = {}) => { const n = Math.round(sec / K.STEP), log = []; for (let i = 0; i < n; i++) { Rules.tick(w, typeof inp === 'function' ? inp(w, i * K.STEP) : inp, K.STEP); log.push(...w.events); w.events.length = 0; } return log; };
+const tapAt = (every, len) => (w, t) => ({ sing: t % every < len });
+const has = (log, n) => log.filter(e => e.name === n).length;
+
+test('M1', '長聲比短聲耗電、照得遠、傳得遠', () => {
+  const run = len => { const w = make(); go(w, 6, (w, t) => ({ sing: t > .1 && t < .1 + len })); return w; }, none = run(0), short = run(.08), long = run(K.HOLD + .2);
+  ok(none.count.short + none.count.long === 0 && short.count.short === 1 && short.count.long === 0 && long.count.long === 1 && long.count.short === 0, '點一下沒有變短聲，或按住沒有變長聲'); ok(none.energy > short.energy + 1 && short.energy > long.energy + 1, `剩電 不出聲 ${none.energy.toFixed(1)}、短 ${short.energy.toFixed(1)}、長 ${long.energy.toFixed(1)}`);
+  const reach = lg => { const w = make(); w.gap = 0; Rules.ping(w, lg); w.time += 1.2; let d = 0; for (; d < 200 && (d === 0 || Rules.lit(w, w.x, w.y, w.z + d + 1) > .1 || d < 20); d++); return d; };
+  const far = lg => { let d = 0; for (const D of [30, 44, 60, 90, 110]) { const w = make({ shades: [{ x: 0, y: 6, z: 100 + D }] }); w.v = 0; w.gap = 0; Object.assign(w.shades[0], { hz: 100 + D }); Rules.ping(w, lg); for (let i = 0; i < 4 / K.STEP; i++) { w.z = 100; Rules.tick(w, { quiet: true }, K.STEP); } if (w.shades[0].state !== 'idle') d = D; } return d; };
+  const fs = far(false), fl = far(true); ok(fs === 44 && fl === 90, `短聲在 ${fs} 公尺、長聲在 ${fl} 公尺還聽得到`); const a = Rules.K.SHORT.range, b = Rules.K.LONG.range; const at = (lg, d) => { const w = make(); w.gap = 0; Rules.ping(w, lg); w.time += d / K.WAVE + .3; return Rules.lit(w, w.x, w.y, w.z + d); };
+  ok(at(false, a * .6) > .8 && at(false, a + 3) === 0 && at(true, a + 3) > .8 && at(true, b + 3) === 0, '照到的範圍不對'); return `照 ${a}／${b} 公尺，傳 ${fs}／${fl} 公尺`;
+});
+
+test('M2', '電力：會掉、撿光絮會回、不會超過上限', () => {
+  const wisps = Array.from({ length: 12 }, (_, i) => ({ x: 0, y: 6, z: 110 + i * 6 })), a = make(), b = make({ wisps }), c = make({ wisps }); a.energy = b.energy = 40; go(a, 16); go(b, 16); go(c, 16);
+  ok(near(a.energy, 40 - 16 * K.DRAIN, .1), `不撿：${a.energy.toFixed(1)}`); ok(b.count.wisp >= 11 && b.energy > a.energy + 11 * K.WISP - .1, `撿了 ${b.count.wisp} 團，剩 ${b.energy.toFixed(1)}`); ok(c.energy <= 100 && c.energy > 99, `滿電撿完 ${c.energy}`);
+  const far = make({ wisps: wisps.map(q => ({ x: 7, y: 6, z: q.z })) }); go(far, 16); ok(far.count.wisp === 0, '隔著 7 公尺也撿得到'); return `${b.count.wisp} 團回 ${(b.energy - a.energy).toFixed(1)}%`;
+});
+
+test('M3', '狂按有間隔，電不會變成負的', () => {
+  const w = make(); go(w, 12, tapAt(.1, .05)); const n = w.count.short; ok(n <= Math.ceil(12 / K.GAP) + 1 && n >= 8, `12 秒發了 ${n} 聲`); const e = make(); e.energy = .5; let low = 1; go(e, 2, (w, t) => { low = Math.min(low, w.energy); return tapAt(.1, .05)(w, t); }); ok(low >= 0 && e.state === 'empty', `最低 ${low}，狀態 ${e.state}`); return `12 秒 ${n} 聲`;
+});
+
+/* 影在前面 30 公尺；在右邊出一聲，然後照 plan 做 */
+const lure = (du, quiet) => { const w = make({ shades: [{ x: 0, y: 6, z: 130 }] }, { x: -4 }); w.shades[0].hz = 130; w.gap = 0; w.v = 0; Rules.ping(w, false); const from = { x: w.x, z: w.z }; let end = null, min = 99; const log = []; for (let i = 0; i < 26 / K.STEP; i++) { w.x = -4 + du * Math.min(1, i * K.STEP / 3); w.z = 100; w.y = 6; w.v = 0; const s = w.shades[0]; if (s) { min = Math.min(min, Math.hypot(s.x - w.x, s.z - w.z)); if (s.state === 'search') end = { x: s.x, z: s.z }; } Rules.tick(w, { quiet }, K.STEP); log.push(...w.events); w.events.length = 0; } return { w, log, from, end, min }; };
+test('M4', '影去的是出聲的地方：留著會被碰到，換邊靜默就沒事', () => {
+  const stay = lure(0, true), move = lure(9, true); ok(stay.w.count.touch === 1, `留在原地沒被碰到（最近 ${stay.min.toFixed(1)}）`); ok(move.w.count.touch === 0, `換邊還是被碰到（最近 ${move.min.toFixed(1)}）`);
+  ok(move.end && Math.hypot(move.end.x - move.from.x, move.end.z - move.from.z) < 2.5, `牠去的不是出聲的地方：${JSON.stringify(move.end)}`); ok(has(move.log, 'giveup') === 1 && move.w.shades.length === 0, '撲空之後沒有離開'); return `換邊時最近 ${move.min.toFixed(1)} 公尺`;
+});
+
+test('M5', '引擎太近會被聽到，靜默不會', () => {
+  const run = (quiet, d) => { const w = make({ shades: [{ x: 0, y: 6, z: 100 + d }] }); w.shades[0].hz = 100 + d; let heard = false; for (let i = 0; i < 3 / K.STEP; i++) { const s = w.shades[0]; if (!s) break; s.x = 0; s.z = 100 + d; s.y = 6; w.x = 0; w.y = 6; w.z = 100; w.v = 0; if (s.state !== 'idle') heard = true; Rules.tick(w, { quiet }, K.STEP); } return heard; };
+  ok(run(false, 7), '7 公尺開著引擎沒被聽到'); ok(!run(true, 7), '7 公尺靜默還是被聽到'); ok(!run(false, 14), '14 公尺開著引擎就被聽到');
+});
+
+test('M6', '太吵會招來影，不快的不會，起點怎麼吵都不會', () => {
+  const run = (every, z) => { const w = make({}, { z }); w.energy = 100; let n = 0; for (let i = 0; i < 40 / K.STEP; i++) { w.energy = 100; w.z = z; w.x = 0; w.y = 6; if (w.shades.length) { n += w.shades.length; w.shades = []; } Rules.tick(w, { sing: i * K.STEP % every < .06 }, K.STEP); w.events.length = 0; } return w.count.summon; };
+  const fast = run(1.5, 200), beat = run(4, 200), calm = run(6, 200), start = run(1.5, 20); ok(fast >= 2, `每 1.5 秒一聲招來 ${fast} 隻`); ok(beat >= 1, `每 4 秒一聲招來 ${beat} 隻`); ok(calm === 0, `每 6 秒一聲招來 ${calm} 隻`); ok(start === 0, `起點招來 ${start} 隻`);
+  const w = make({}, { z: 200 }); w.noise = 9; go(w, .1); const s = w.shades[0]; ok(s && s.z > w.z + 30 && s.rise < .2, '沒有從前面的黑暗裡浮上來'); return `40 秒：${fast}、${beat}、${calm} 隻`;
+});
+
+test('M7', '靜默時發不出聲，放開才可以；速度是慢慢降', () => {
+  const w = make(); go(w, .5, { quiet: true }); ok(w.v > 3 && w.v < K.SPEED, `半秒後速度 ${w.v.toFixed(1)}`); go(w, 5, (w, t) => ({ quiet: true, sing: t % 1 < .1 })); ok(w.count.short + w.count.long === 0, '靜默時發出聲了'); ok(near(w.v, K.SPEED_QUIET, .3), `速度停在 ${w.v.toFixed(1)}`); ok(Rules.lamp(w) === 0 && Rules.night(w) === 1, '燈沒關，或眼睛沒習慣');
+  go(w, .3, { sing: true }); go(w, .2); ok(w.count.short === 1, '放開之後按了沒有聲音'); const held = make(); go(held, .5, { quiet: true, sing: true }); go(held, .3, { sing: true }); go(held, .3); ok(held.count.short + held.count.long === 0, '靜默時就按著的那一下，放開靜默後不該算'); ok(Rules.lamp(w) > 0, '燈沒回來');
+});
+
+test('M8', '被影碰到只扣一次，牠就離開', () => {
+  const w = make({ shades: [{ x: 0, y: 6, z: 101 }] }); w.shades[0].hz = 101; w.v = 0; let blind = false; for (let i = 0; i < 8 / K.STEP; i++) { w.z = 100; w.x = 0; w.y = 6; Rules.tick(w, { quiet: true }, K.STEP); if (w.blind > 0) { blind = blind || Rules.lamp(w) === 0; w.gap = 0; w.quiet = false; ok(!Rules.ping(w, false), '燈還滅著就發得出聲'); w.quiet = true; } } ok(w.count.touch === 1, `碰了 ${w.count.touch} 次`); ok(near(w.energy, 100 - K.TOUCH - 8 * K.DRAIN_QUIET, .3), `剩電 ${w.energy.toFixed(1)}`); ok(blind && w.blind <= 0, '燈沒有滅，或沒有回來'); ok(!w.shades.length, '碰完還留著');
+});
+
+test('M9', '撞岩壁、撞岩柱：彈開、掉電、不會穿過去、還能開', () => {
+  const out = [], cases = { 正面岩柱: [{ rocks: [[0, 112, 2]] }, 0, 0], 擦邊岩柱: [{ rocks: [[2.7, 112, 2]] }, 0, 0], 正面岩壁: [{}, 1.25, 0], 擦邊岩壁: [{}, .35, 5] };
+  for (const n in cases) { const [o, yaw, x] = cases[n], w = make(o, { yaw, x }); let deep = 0; for (let i = 0; i < 6 / K.STEP; i++) { Rules.tick(w, {}, K.STEP); deep = Math.max(deep, Math.abs(w.x) - (8.5 - K.R), ...(o.rocks || []).map(([a, b, R]) => R + K.R - Math.hypot(w.x - a, w.z - b))); } ok(w.count.hit >= 1 && w.count.hit <= 2, `${n}撞了 ${w.count.hit} 次`); ok(deep < .12, `${n}陷進去 ${deep.toFixed(2)} 公尺`); ok(w.z > 116, `${n}卡住了，只到 z ${w.z.toFixed(0)}`); out.push([n, 100 - 6 * K.DRAIN - w.energy]); }
+  ok(out[0][1] > out[1][1] + .5, `正面 ${out[0][1].toFixed(1)}% 沒有比擦邊 ${out[1][1].toFixed(1)}% 痛`); return out.map(q => `${q[0]} ${q[1].toFixed(1)}%`).join('、');
+});
+
+const maps = {}, map = i => maps[i] || (maps[i] = Canyon.make(i, { res: .5 }));
+test('M10', '真的峽谷裡，從貼牆、岩柱旁、死角起步都出得來', () => {
+  let n = 0; for (const id of [3, 7, 12]) { const m = map(id); for (let z = 40; z < 340; z += 23) for (const u of [-1, 1]) for (const yaw of [-1.2, 0, 1.2]) { const w = Rules.create(m, { energy: 100 }); w.shades = []; w.z = z; w.x = m.cx(z); w.y = m.fy(z) + 4; for (let i = 0; i < 200 && !m.hit(w.x + u * .1, w.y, w.z, K.R); i++) w.x += u * .1; w.yaw = yaw; w.v = 5; const ai = Pilot.make('不按', 1); for (let i = 0; i < 9 / K.STEP; i++) Rules.tick(w, ai.drive(w, K.STEP), K.STEP); n++; ok(w.z > z + 11, `圖 ${id} 從 z ${z}、${u < 0 ? '右' : '左'}牆、朝 ${yaw} 起步，9 秒只走到 z ${w.z.toFixed(1)}`); ok(!m.hit(w.x, w.y, w.z, K.R * .8), `圖 ${id} z ${z} 停在岩石裡`); } } return `${n} 種起步`;
+});
+
+test('M11', '偷懶的玩法走不到底，會動腦的走得到（D012、D017）', () => {
+  const N = 30, r = {}; for (const k of Pilot.KINDS) { let n = 0; for (let i = 1; i <= N; i++) if (Pilot.run(k, map(i), i, { time: 400 }).ok) n++; r[k] = 100 * n / N; }
+  const s = Object.entries(r).map(q => q[0] + ' ' + q[1].toFixed(0) + '%').join('、'); ok(r.會玩 >= 90 && r.新手 >= 65, s); for (const k of ['數拍子', '狂按', '不按']) ok(r[k] <= 10, s); ok(r.靜默 <= 50 && r.跟鯨 < r.會玩 && r.跟鯨 > r.不按 + 20, s); return s;
+});
+
+test('M13', '電用完：被托回起點，電夠用、附近沒有影、次數有加', () => {
+  const m = map(7), w = Rules.create(m); w.z = 250; w.x = m.cx(250); w.y = m.fy(250) + 5; w.energy = .01; const log = go(w, 12); ok(has(log, 'empty') === 1 && has(log, 'carry') === 1 && has(log, 'rescued') === 1, '沒有走完被托起來的過程'); ok(w.state === 'run' && w.count.rescue === 1, `狀態 ${w.state}`); ok(w.z < 50 && w.energy > K.RESCUE - 3, `回到 z ${w.z.toFixed(0)}、電 ${w.energy.toFixed(0)}`); ok(w.shades.every(s => Math.hypot(s.x - w.x, s.z - w.z) > 60), '影就在旁邊'); ok(!w.whale.free, '鯨沒有回去帶路'); const z = w.z; go(w, 3); ok(w.z > z + 8, '回來之後開不動');
+});
+
+test('M14', '鯨會等、會叫，永遠在聽得到的距離', () => {
+  const m = map(5), far = {}; for (const [n, v] of [['停著', 0], ['慢', 2], ['正常', 5]]) { const w = Rules.create(m); let max = 0, min = 99, sing = 0; for (let i = 0; i < 60 / K.STEP; i++) { w.energy = 100; w.shades = []; w.noise = 0; w.z = Math.min(m.end - 5, 60 + v * i * K.STEP); w.x = m.cx(w.z); w.y = m.fy(w.z) + 5; Rules.tick(w, {}, K.STEP); w.state = 'run'; const h = w.whale, d = Math.hypot(h.x - w.x, h.y - w.y, h.z - w.z); if (i > 8 / K.STEP) { max = Math.max(max, d); min = Math.min(min, h.z - w.z); } sing += w.events.filter(e => e.name === 'sing').length; w.events.length = 0; ok(h.y - 3 > m.height(h.x, h.z), `鯨在 z ${h.z.toFixed(0)} 穿過岩壁`); } ok(max < 75, `${n}：最遠 ${max.toFixed(0)} 公尺`); ok(min > 8, `${n}：跑到後面去了`); ok(sing >= 3, `${n}：60 秒只叫 ${sing} 次`); far[n] = max; } return Object.entries(far).map(q => q[0] + '最遠 ' + q[1].toFixed(0)).join('、');
+});
+
+test('M15', '30、60、144 fps 走到同一個地方', () => {
+  const run = fps => { const w = make(); for (let i = 0; i < 12 * fps; i++) { const t = i / fps; Rules.advance(w, { turn: t >= 2 && t < 3 ? .3 : t >= 3 && t < 5 ? -.3 : 0, lift: t >= 4 && t < 5 ? -.5 : 0, sing: t >= 6 && t < 7 }, 1 / fps); w.events.length = 0; } return w; }, a = run(60); for (const f of [30, 144]) { const b = run(f); ok(near(a.x, b.x, .003) && near(a.y, b.y, .003) && near(a.z, b.z, K.SPEED * K.STEP * 1.1) && near(a.energy, b.energy, .02), `${f} fps 橫向差 ${(a.x - b.x).toFixed(3)}、往前差 ${(a.z - b.z).toFixed(3)} 公尺、電 ${(a.energy - b.energy).toFixed(3)}`); }      // 往前最多差一步，橫向和高低要一樣
+});
+
+/* 從頭到尾有沒有一條半徑 1.2 的路：把每一截切成格子，看能不能一路往前接 */
+function passable(m) {
+  const U = 21, V = 7, dz = 1.5; let open = null; for (let z = 10; z < m.end; z += dz) { const cur = new Uint8Array(U * V), w = m.hw(z); let any = false; for (let i = 0; i < U; i++) for (let j = 0; j < V; j++) { const x = m.cx(z) + (i / (U - 1) * 2 - 1) * w, y = m.fy(z) + 2 + j * 1.2; if (m.hit(x, y, z, 1.2)) continue; if (open) { let from = false; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const p = i + a, q = j + b; if (p >= 0 && q >= 0 && p < U && q < V && open[p * V + q]) from = true; } if (!from) continue; } cur[i * V + j] = 1; any = true; } if (!any) return z; open = cur; } return 0;
+}
+test('M16', '同號碼一模一樣，不同號碼真的不同，每張都有路可以走', () => {
+  const sig = m => m.rocks.map(q => q.a[0].toFixed(3)).join() + m.wisps.map(q => q.x.toFixed(3)).join() + m.cx(200).toFixed(4), a = Canyon.make(7, { res: .5 }); ok(sig(a) === sig(map(7)), '同一個號碼擺出兩種'); const set = new Set(); for (let i = 1; i <= 30; i++) { const m = map(i); set.add(sig(m)); const z = passable(m); ok(!z, `圖 ${i} 在 z ${z} 被堵死`); ok(m.rocks.length > 12 && m.wisps.length > 20 && m.shades.length === 1, `圖 ${i} 岩柱 ${m.rocks.length}、光絮 ${m.wisps.length}`); for (const q of m.wisps) ok(!m.hit(q.x, q.y, q.z, 1), `圖 ${i} 有光絮埋在岩石裡`); }
+  ok(set.size === 30, `30 張只有 ${set.size} 種`); const xs = Array.from({ length: 30 }, (_, i) => map(i + 1).cx(200)); return `z 200 的中線散在 ${Math.min(...xs).toFixed(0)}～${Math.max(...xs).toFixed(0)} 公尺`;
+});
+
+console.log(bad ? `\n規則：${ran} 條，${bad} 條沒過` : `\n規則：${ran} 條全部通過`); process.exit(bad ? 1 : 0);

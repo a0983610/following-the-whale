@@ -1,0 +1,74 @@
+/* ============================================================
+   sound.js — 聲音：全部用 Web Audio 現場合成，不用音檔（底座的寫法參考《逐日》）
+   短聲和長聲是同一種樂器的兩個音；回聲照真的岩壁距離回來；影靠近時不加聲音，是別的聲音一層一層不見。
+   瀏覽器要使用者按過一次才肯出聲：載入時先備好（prepare），第一次按下去放行（unlock）。
+   ============================================================ */
+(function () {
+'use strict';
+const KEY = 'xunjing.mute', VOL = .8; let ac = null, master, bus, wet, dry, broken = false, muted = false, allowed = false, noiseBuf, meter = null; const played = {}, L = {};
+try { muted = localStorage.getItem(KEY) === '1'; } catch (e) { /* 不能存就算了 */ }
+const gain = (v, to) => { const g = ac.createGain(); g.gain.value = v; if (to) g.connect(to); return g; };
+const filt = (type, f, q = .7) => { const x = ac.createBiquadFilter(); x.type = type; x.frequency.value = f; x.Q.value = q; return x; };
+const pan = (p, to) => { const x = ac.createStereoPanner(); x.pan.value = Math.max(-1, Math.min(1, p || 0)); x.connect(to); return x; };
+function impulse(sec) { const n = ac.sampleRate * sec | 0, b = ac.createBuffer(2, n, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); let lp = 0; for (let i = 0; i < n; i++) { const t = i / n, k = .38 - .33 * t; lp += ((Math.random() * 2 - 1) - lp) * k; d[i] = lp * (1 - t) ** 2.2 * Math.min(1, i / 2400); } } return b; }
+function loop(type, f, q, to) { const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true; const x = filt(type, f, q), g = gain(0, to || dry); s.connect(x); x.connect(g); s.start(0, Math.random() * 3); return { f: x.frequency, g: g.gain }; }
+/* 一個音：f 從哪到哪（可以給一串），a 漸強、d 漸弱 */
+function tone(t, o) {
+  const s = ac.createOscillator(), g = gain(0), p = pan(o.pan, dry); s.type = o.wave || 'sine'; if (Array.isArray(o.f)) s.frequency.setValueCurveAtTime(new Float32Array(o.f), t, o.a + o.d); else { s.frequency.setValueAtTime(o.f, t); if (o.f1) s.frequency.exponentialRampToValueAtTime(o.f1, t + (o.slide || o.d)); }
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(o.g, .0002), t + o.a); g.gain.exponentialRampToValueAtTime(.0001, t + o.a + o.d); let end = s; if (o.lp) { const x = filt('lowpass', o.lp); s.connect(x); end = x; } end.connect(g); g.connect(p); if (o.wet) g.connect(gain(o.wet, wet)); s.start(t); s.stop(t + o.a + o.d + .05);
+}
+function burst(t, o) { const s = ac.createBufferSource(), x = filt(o.type || 'bandpass', o.f, o.q), g = gain(0), p = pan(o.pan, dry); s.buffer = noiseBuf; s.loop = true; if (o.f1) { x.frequency.setValueAtTime(o.f, t); x.frequency.exponentialRampToValueAtTime(o.f1, t + o.a + o.d); } g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(o.g, t + o.a); g.gain.exponentialRampToValueAtTime(.0001, t + o.a + o.d); s.connect(x); x.connect(g); g.connect(p); if (o.wet) g.connect(gain(o.wet, wet)); s.start(t, Math.random() * 3); s.stop(t + o.a + o.d + .05); }
+
+const VOICE = {
+  /* 聲波：一下往外推的低音，加上一個會記得住的音；echo 是各方向岩壁多遠 */
+  ping(t, o) {
+    const lg = o.long, f = lg ? 233 : 349, d = lg ? 2.6 : 1.05; tone(t, { f: lg ? 105 : 130, f1: 38, g: lg ? .55 : .40, a: .008, d: lg ? .9 : .5 }); burst(t, { type: 'lowpass', f: lg ? 900 : 1300, f1: 120, g: lg ? .22 : .14, a: .006, d: lg ? .7 : .35, wet: .5 });
+    tone(t, { f, f1: f * .985, g: .17, a: lg ? .05 : .012, d, wet: 1 }); tone(t, { f: f * 2.01, g: .045, a: .01, d: d * .55, wet: .9 }); tone(t, { f: f * .5, g: .09, a: .03, d: d * .9, wet: .5 });
+    for (const e of o.echo || []) tone(t + e.delay, { f: f * .992, g: .06 * e.gain, a: .02, d: d * .5, pan: e.pan, wet: .7, lp: 900 - 500 * (1 - e.gain) });
+  },
+  /* 鯨歌：長長的滑音；遠的比較悶 */
+  sing(t, o) { const n = o.near, c = [147, 156, 175, 208, 262, 294, 277, 233, 185, 165], k = .16 + .20 * n, lp = 350 + 900 * n; tone(t, { f: c, g: k, a: .9, d: 2.7, pan: o.pan, wet: 1.4, lp }); tone(t, { f: c.map(x => x * 2.005), g: k * .22, a: 1.1, d: 2.2, pan: o.pan, wet: 1.2, lp: lp * 1.6 }); tone(t + .1, { f: c.map(x => x * .5), g: k * .5, a: .8, d: 3, pan: o.pan, wet: .9, lp }); },
+  answer(t, o) { const n = o.near, c = [196, 220, 262, 330, 349, 349, 330, 294], k = .20 + .22 * n, lp = 450 + 1100 * n; tone(t, { f: c, g: k, a: .4, d: 2.4, pan: o.pan, wet: 1.4, lp }); tone(t, { f: c.map(x => x * 1.5), g: k * .20, a: .6, d: 2, pan: o.pan, wet: 1.3, lp: lp * 1.6 }); tone(t, { f: c.map(x => x * .5), g: k * .55, a: .4, d: 2.7, pan: o.pan, wet: .9, lp }); },
+  wisp(t, o) { const f = [523, 587, 698, 784, 880, 1047][o.n % 6]; tone(t, { f, g: .055, a: .006, d: .6, wet: .9 }); tone(t, { f: f * 2.76, g: .012, a: .004, d: .25, wet: .7 }); },
+  hit(t, o) { const h = .5 + .5 * o.hard; tone(t, { f: 95, f1: 34, g: .6 * h, a: .004, d: .4 }); burst(t, { type: 'lowpass', f: 1500, f1: 160, g: .45 * h, a: .004, d: .4, wet: .6 }); for (const [r, g] of [[1, .10], [1.58, .07], [2.24, .05], [3.1, .025]]) tone(t, { f: 168 * r, g: g * h, a: .003, d: 1.1 / r, wet: .7 }); },
+  /* 被碰到：不是尖叫，是一瞬間什麼聲音都被吸走 */
+  touch(t) { tone(t, { f: 58, f1: 24, g: .7, a: .05, d: 2.2 }); bus.frequency.cancelScheduledValues(t); bus.frequency.setTargetAtTime(110, t, .06); bus.frequency.setTargetAtTime(16000, t + 2.1, .7); },
+  quiet(t) { tone(t, { f: 92, f1: 30, g: .16, a: .02, d: 1.1 }); }, wake(t) { tone(t, { f: 34, f1: 82, slide: .6, g: .13, a: .1, d: .8 }); },
+  empty(t) { tone(t, { f: 180, f1: 26, slide: 2.2, g: .20, a: .02, d: 2.4, wet: .5 }); },
+  carry(t) { VOICE.answer(t, { near: 1, pan: 0 }); [98, 147, 196, 247].forEach((f, i) => tone(t + .8 + i * .5, { f, g: .06, a: 1.6, d: 4.5, wet: 1.2 })); },
+  end(t) { VOICE.sing(t, { near: 1, pan: -.4 }); VOICE.answer(t + 1.6, { near: .8, pan: .5 }); [98, 147, 196, 233, 294, 392].forEach((f, i) => tone(t + .6 + i * .45, { f, g: .055, a: 1.8, d: 6, wet: 1.2 })); },
+  creak(t, o) { const f = 70 + Math.random() * 90; tone(t, { f: [f, f * 1.08, f * .94, f * 1.12, f * .9], g: .035 + .04 * o.deep, a: .06, d: .5 + Math.random() * .8, pan: Math.random() * 1.6 - .8, wet: 1.2, wave: 'triangle', lp: 700 }); },
+  heart(t, o) { tone(t, { f: 56, f1: 36, g: .22 * o.g, a: .012, d: .16 }); tone(t + .23, { f: 48, f1: 32, g: .15 * o.g, a: .012, d: .18 }); },
+  breath(t, o) { burst(t, { f: 520, f1: 760, q: .8, g: .020 * o.g, a: .9, d: .5 }); burst(t + 1.9, { f: 620, f1: 330, q: .7, g: .026 * o.g, a: .5, d: 1.3 }); },
+};
+
+function prepare() {
+  if (ac || broken) return;
+  try {
+    ac = new (window.AudioContext || window.webkitAudioContext)(); noiseBuf = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate); { const d = noiseBuf.getChannelData(0); let s = 7; for (let i = 0; i < d.length; i++) { s = s * 16807 % 2147483647; d[i] = s / 1073741823.5 - 1; } }
+    master = gain(muted ? 0 : VOL); const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 5; bus = filt('lowpass', 16000, .5); bus.connect(comp); comp.connect(master); master.connect(ac.destination); bus = Object.assign(bus, {});
+    dry = gain(1, bus); wet = gain(1); const cv = ac.createConvolver(); cv.buffer = impulse(5); wet.connect(cv); cv.connect(gain(.9, bus));
+    L.sea = loop('lowpass', 150, .5); L.swirl = loop('bandpass', 380, .9); L.hiss = loop('bandpass', 1900, .6); L.pad = []; for (const [f, g] of [[49, .10], [73.6, .06], [98.3, .035], [146.6, .016]]) { const o = ac.createOscillator(), v = gain(0, dry), w = gain(.5, wet); v.connect(w); o.frequency.value = f; o.connect(v); o.start(); L.pad.push([v.gain, g]); }
+    { const o = ac.createOscillator(), p = ac.createOscillator(), x = filt('lowpass', 210, 1.2), g = gain(0, dry); o.type = 'sawtooth'; o.frequency.value = 41; p.type = 'triangle'; p.frequency.value = 82.6; o.connect(x); p.connect(x); x.connect(g); o.start(); p.start(); L.engine = { g: g.gain, f: o.frequency, f2: p.frequency, c: x.frequency }; }
+    { const o = ac.createOscillator(), g = gain(0, dry); o.frequency.value = 175; o.connect(g); g.connect(gain(.6, wet)); o.start(); L.charge = { g: g.gain, f: o.frequency }; } L.grind = loop('bandpass', 260, 2.2);
+  } catch (e) { broken = true; ac = null; }
+}
+let nextBeat = 0, nextBreath = 0, nextCreak = 4;
+window.Sound = {
+  prepare, unlock() { allowed = true; prepare(); if (ac && ac.state !== 'running') ac.resume(); },
+  play(name, o = {}) { played[name] = (played[name] || 0) + 1; if (!ac || !allowed || !VOICE[name]) return; try { VOICE[name](ac.currentTime + .005, o); } catch (e) { /* 一個聲音壞掉不影響玩 */ } },
+  /* 每格：s = { speed 0～1、quiet、dread 0～1、charge 0～1、deep 0～1、hush 整體安靜多少、alive 船有沒有電 } */
+  update(s) {
+    if (!ac || ac.state !== 'running') return; const t = ac.currentTime, set = (p, x, k = .25) => p.setTargetAtTime(x, t, k), h = 1 - (s.hush || 0), k = n => h * Core.smooth(1, .5, s.dread + n * .22), sw = .5 + .5 * Math.sin(t * .23), run = s.quiet || !s.alive ? 0 : 1;
+    set(L.sea.g, .34 * k(0) * (run ? 1 : .55), .5); set(L.sea.f, 130 + 60 * sw); set(L.swirl.g, .030 * k(1) * (.4 + .6 * sw), .6); set(L.swirl.f, 330 + 160 * Math.sin(t * .17)); set(L.hiss.g, .005 * k(2) * run, .6); L.pad.forEach(([g, v], i) => set(g, v * k(i > 1 ? 2 : 1) * (.6 + .4 * Math.sin(t * (.11 + i * .037) + i * 2)), .8));
+    set(L.engine.g, run * h * (.020 + .075 * s.speed), run ? .3 : .12); set(L.engine.f, 30 + 13 * s.speed); set(L.engine.f2, 61 + 25 * s.speed); set(L.engine.c, 120 + 130 * s.speed); set(L.grind.g, s.scrape ? .30 * h : 0, .04); set(L.grind.f, 210 + 90 * Math.sin(t * 13)); set(L.charge.g, s.charge > 0 ? .02 + .05 * s.charge : 0, .05); set(L.charge.f, 150 + 85 * s.charge, .08);
+    const tense = Math.max(s.quiet ? .75 : 0, s.dread * .9) * h; if (tense > .15 && t > nextBeat) { VOICE.heart(t + .02, { g: tense }); nextBeat = t + 1.15 - .5 * s.dread; } if (s.quiet && h > .5 && t > nextBreath) { VOICE.breath(t + .3, { g: 1 }); nextBreath = t + 4.3; }
+    if (t > nextCreak && h > .5) { if (s.dread < .4) VOICE.creak(t, { deep: s.deep }); nextCreak = t + 5 + Math.random() * 11; }
+  },
+  get muted() { return muted; }, setMuted(m) { muted = !!m; try { localStorage.setItem(KEY, muted ? '1' : '0'); } catch (e) { /* 不能存就算了 */ } if (master) master.gain.setTargetAtTime(muted ? 0 : VOL, ac.currentTime, .05); },
+  suspend(on) { if (ac && allowed) { if (on) ac.suspend(); else ac.resume(); } },
+  /* 給測試用 */
+  get played() { return played; }, get state() { return ac ? ac.state : broken ? 'broken' : 'off'; },
+  rms() { if (!ac) return 0; if (!meter) { meter = ac.createAnalyser(); meter.fftSize = 8192; master.connect(meter); } const d = new Float32Array(meter.fftSize); meter.getFloatTimeDomainData(d); let s = 0; for (const x of d) s += x * x; return Math.sqrt(s / d.length); },
+};
+})();

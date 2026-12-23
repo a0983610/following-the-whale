@@ -1,0 +1,128 @@
+/* ============================================================
+   scene.js — 共用的 uniform 和 GLSL、岩壁、岩柱、海底點雲、海葵
+   每樣東西自己算「聲波到我這裡了沒」（D006），圈的大小、速度、亮多久都讀 Rules.K，畫面和規則才會一致。
+   一張圖的地形是一張貼圖（峽谷座標 u、z），換圖只重傳貼圖和幾個 buffer。
+   ============================================================ */
+(function () {
+'use strict';
+const T = THREE, { rng, clamp } = Core, K = Rules.K, V3 = T.Vector3, V4 = T.Vector4;
+const NP = G.NP = 5, ND = G.ND = 3, HU = 60, f = x => { const s = String(+x.toFixed(6)); return /[.e]/.test(s) ? s : s + '.'; };
+
+const noiseTex = new T.DataTexture(Core.noise(), Core.NOISE, Core.NOISE, T.RGBAFormat); Object.assign(noiseTex, { wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, magFilter: T.LinearFilter, minFilter: T.LinearMipmapLinearFilter, generateMipmaps: true, needsUpdate: true });
+
+const vec = n => Array.from({ length: n }, () => new V4(0, 0, 0, -1));
+const U = G.U = {
+  N: { value: noiseTex }, H: { value: null }, PATH: { value: null }, time: { value: 0 }, res: { value: 900 }, eye: { value: new V3() }, subP: { value: new V3() },
+  pulse: { value: vec(NP) }, pz: { value: vec(NP) },                   // 每圈波：圓心、現在半徑；照多遠、多強
+  dark: { value: vec(ND) },                                             // 影：位置、半徑
+  lampP: { value: new V3() }, lampD: { value: new V3(0, 0, 1) }, lampK: { value: new V4(4.5, 1, 1, 0) }, lampC: { value: new V3(1, .64, .3) },      // 船頭燈：照多遠、多亮、暖光團多大
+  glowP: { value: new V4(0, 0, 0, 0) },                                 // 鯨發亮時照亮身邊
+  night: { value: 0 }, self: { value: 1 }, dread: { value: 0 }, snowT: { value: 0 }, wl: { value: 1 }, ball: { value: new V4(0, 0, 0, 0) }, whale: { value: new T.Matrix4() },
+};
+
+let RS = .25, NU = 1, NZ = 1, Z0 = -40;
+/* 地形的尺寸寫死在 shader 裡，要先知道格子多大 */
+G.LIB = () => `const int NP=${NP}, ND=${ND};
+  uniform sampler2D N, H, PATH; uniform float time, res, night, dread, snowT, self, wl; uniform vec4 pulse[NP], pz[NP], dark[ND], lampK, glowP, ball; uniform vec3 eye, subP, lampP, lampD, lampC;
+  const float HU=${f(HU)}, RS=${f(RS)}, NU=${f(NU)}, NZ=${f(NZ)}, Z0=${f(Z0)}, WAVE=${f(K.WAVE)}, GLOW=${f(K.GLOW)};
+  vec4 path(float z){ float t=clamp((z-Z0)/RS,0.,NZ-1.01), i=floor(t); return mix(texelFetch(PATH,ivec2(int(i),0),0), texelFetch(PATH,ivec2(int(i)+1,0),0), t-i); }   // 中線 x、谷底 y、半寬
+  vec4 land(vec2 q){ return textureLod(H, vec2(((q.x+HU)/RS+.5)/NU, ((q.y-Z0)/RS+.5)/NZ), 0.); }                                                                       // 離谷底多高、法線 x z、凹凸
+  float shade(vec3 p){ float k=1.; for(int i=0;i<ND;i++) if(dark[i].w>0.) k*=smoothstep(dark[i].w*.8, dark[i].w*2.3, distance(p,dark[i].xyz)); return k; }              // 影的旁邊，光會被吃掉
+  // 共用的聲波：x 波前正掃過、y 掃過後的餘光。nk 是要不要看岩面朝哪邊（背對聲波的那面照不到）
+  vec2 sonarN(vec3 p, vec3 n, float nk){ float a=0., b=0.; for(int i=0;i<NP;i++){ float R=pulse[i].w; if(R>0.){ vec3 d=pulse[i].xyz-p; float l=length(d), e=R-l, at=pz[i].y*(1.-smoothstep(.72,1.,l/pz[i].x));
+      if(at>0. && e>-3.){ at*=mix(1., .16+.84*max(dot(n,d)/l,0.), nk); a+=exp(-e*e*(e>0.?.09:2.4))*at; b=max(b, smoothstep(0.,1.5,e)*(1.-smoothstep(GLOW*.3,GLOW*1.6,e/WAVE))*at); } } } float k=shade(p); return vec2(min(a,1.5),b)*k; }
+  vec2 sonar(vec3 p){ return sonarN(p, vec3(0.,1.,0.), 0.); }
+  float fogK(float d){ return exp(-d*.019); }
+  vec3 deep(vec3 v){ return mix(vec3(.0006,.0022,.0050), vec3(.0019,.0090,.0175), smoothstep(-.1,.95,v.y))*(1.-.45*dread); }
+  float lamp(vec3 p){ vec3 d=p-lampP; float l=length(d), c=dot(d/max(l,.01),lampD), q=max(1.-l/(lampK.x*1.75),0.); return smoothstep(.80,.965,c)*q*q*lampK.y*5.; }
+  float warm(vec3 p){ float q=max(1.-distance(p,subP)/(1.6+2.6*lampK.z),0.); return q*q*lampK.y*lampK.z*.5; }
+  vec3 whaleLight(vec3 p, vec3 n){ if(glowP.w<.01) return vec3(0.); vec3 d=glowP.xyz-p; float l=length(d); return vec3(.05,.42,.50)*glowP.w*wl*(.2+.8*max(dot(n,d)/l,0.))/(1.+l*l*.0045)*shade(p); }\n`;
+G.VH = () => 'precision highp float; precision highp int; precision highp sampler2D; uniform mat4 viewMatrix, projectionMatrix; ' + G.LIB();
+G.FH = () => G.HEAD + G.LIB() + 'out vec4 O;\n';
+G.mat = (vs, fs, o = {}, extra = {}) => new T.RawShaderMaterial(Object.assign({ glslVersion: T.GLSL3, uniforms: Object.assign({}, U, extra), vertexShader: G.VH() + vs, fragmentShader: G.FH() + fs }, o));
+G.ADD = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendSrc: T.OneFactor, blendDst: T.OneFactor };
+const scene = G.scene = new T.Scene(); G.cam = new T.PerspectiveCamera(60, 1.78, .1, 260); G.parts = {};
+/* 每樣東西都有名字，測試可以單獨藏起來 */
+G.add = (name, g, m, C = T.Mesh, ord = 0) => { const x = new C(g, m); x.frustumCulled = false; x.renderOrder = ord; scene.add(x); (G.parts[name] = G.parts[name] || []).push(x); return x; };
+const buf = G.buf = (g, name, a, n, C = T.BufferAttribute) => { g.setAttribute(name, new C(a instanceof Float32Array ? a : new Float32Array(a), n)); return g; };
+
+/* ---------- 換一張圖：地形傳上顯卡 ---------- */
+G.terrain = map => {
+  const { nu, nz, res, H, CX, FY } = map; RS = res; NU = nu; NZ = nz; Z0 = map.z0; const half = T.DataUtils.toHalfFloat, d = new Uint16Array(nu * nz * 4), one = half(1), tab = new Uint16Array(2049); for (let i = 0; i <= 2048; i++) tab[i] = half(i / 1024 - 1);
+  for (let j = 0; j < nz; j++) {
+    const a = Math.max(0, j - 1), b = Math.min(nz - 1, j + 1), dz = (b - a) * res, bend = (CX[b] - CX[a]) / dz, drop = (FY[b] - FY[a]) / dz;
+    for (let i = 0; i < nu; i++) {
+      const k = j * nu + i, l = H[k - (i ? 1 : 0)], r = H[k + (i < nu - 1 ? 1 : 0)], n = H[b * nu + i], s = H[a * nu + i], hx = (r - l) / (2 * res), hz = (n - s) / dz + drop - bend * hx, q = 1 / Math.sqrt(1 + hx * hx + hz * hz);
+      const o = k * 4; d[o] = half(H[k]); d[o + 1] = tab[(1 - hx * q) * 1024 | 0]; d[o + 2] = tab[(1 - hz * q) * 1024 | 0]; d[o + 3] = tab[clamp((1 + (l + r + n + s - 4 * H[k])) * 1024, 0, 2048) | 0];
+    }
+  }
+  const old = [U.H.value, U.PATH.value], t = new T.DataTexture(d, nu, nz, T.RGBAFormat, T.HalfFloatType); t.minFilter = t.magFilter = T.LinearFilter; t.needsUpdate = true; U.H.value = t;
+  const p = new Float32Array(nz * 4); for (let j = 0; j < nz; j++) { p[j * 4] = CX[j]; p[j * 4 + 1] = FY[j]; p[j * 4 + 2] = map.HW[j]; } const q = new T.DataTexture(p, nz, 1, T.RGBAFormat, T.FloatType); q.needsUpdate = true; U.PATH.value = q; for (const x of old) if (x) x.dispose();
+};
+
+/* ---------- 岩石的表面：平常全黑，聲波、燈、鯨光、靜默時的夜眼才照得出來。岩壁和岩柱共用 ---------- */
+const ROCK = `
+  float veil(vec3 w){ vec3 a=subP-eye; float L=length(a); a/=L; vec3 q=w-eye; float t=dot(q,a), r=length(q-a*t); float k=t>0. ? mix(1., smoothstep(.5,2.2,r), smoothstep(L-.6,L-3.2,t)) : 1.; return min(k, smoothstep(.6,2.6,length(q))); }   // 擋在鏡頭和潛水艇中間的岩石淡掉
+  vec3 rock(vec3 w, vec3 n, float cav){
+    vec3 V=eye-w; float d=length(V); V/=d; vec2 s=sonarN(w,n,1.); float gr=texture(N,w.xz*.09+w.y*.05).b, g2=texture(N,w.xz*.021+w.y*.013).g;
+    float y=w.y*.85+(g2-.5)*.5+gr*.05, fw=fwidth(w.y*.85)*1.1, line=smoothstep(fw+.035,.0,abs(fract(y)-.5))*smoothstep(.7,.1,fw);       // 等高線
+    vec3 an=abs(n); vec2 q=(an.y>.62?w.xz:(an.x>an.z?w.zy:w.xy))*5.4; q=mat2(.83,.56,-.56,.83)*q+(texture(N,(w.xz+w.y*vec2(.7,-.4))*.017).rg-.5)*11.; vec2 id=floor(q), rj=fract(sin(vec2(dot(id,vec2(127.1,311.7)),dot(id,vec2(269.5,183.3))))*43758.5453);
+    float px=min(max(fwidth(q.x),fwidth(q.y)),.6), dl=length(fract(q)-.5-(rj-.5)*.72), rad=.05+.13*rj.x*rj.x, dots=mix(smoothstep(rad+px,rad-px*.5,dl)*(.15+1.9*rj.y*rj.y), .075, smoothstep(.25,.58,px))*mix(.30,1.,smoothstep(2.,11.,d));      // 掃描點：轉個角度再推散，才不會排成格子
+    line*=.35+1.5*smoothstep(.35,.68,texture(N,w.zx*.031+w.y*.02).r); float fr=pow(1.-max(dot(n,V),0.),3.), edge=clamp(cav*1.6,0.,1.);
+    vec3 c=deep(-V)*(.55+.35*gr);
+    vec3 L=normalize(lampP-w), S=normalize(subP-w); c+=lampC*(lamp(w)*max(dot(n,L),0.)*(.20+.55*gr)*.55 + warm(w)*(.3+.7*max(dot(n,S),0.))*(.18+.5*gr)*.42)*shade(w);
+    c+=vec3(.05,.52,.64)*s.x*(.07+.16*gr+2.7*dots+.7*line+fr*.6+edge*.3)*1.15 + mix(vec3(.008,.085,.19),vec3(.03,.32,.38),s.y*g2)*s.y*(.035+.12*gr+3.0*dots+.55*line+fr*.45+edge*.25)*(.35+1.3*g2);
+    c+=whaleLight(w,n)*(.12+1.7*dots+.5*line+fr*.4)*(.5+g2);
+    float ne=night*(1.-smoothstep(2.5,${f(K.NIGHT * 1.6)},distance(w,subP))); c+=vec3(.030,.105,.145)*ne*(.16+.2*gr+1.0*line+2.0*dots+.7*fr);
+    return mix(deep(-V),c,fogK(d)); }\n`;
+const DITHER = 'float k=veil(w); if(k<.999 && k<fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))) discard; ';
+
+const RINGV = 52, RINGA = 38;
+G.buildScene = map => {
+  // 底色
+  G.add('water', new T.PlaneGeometry(2, 2), G.mat('in vec3 position; out vec3 v; void main(){ v=transpose(mat3(viewMatrix))*vec3(position.x/projectionMatrix[0][0],position.y/projectionMatrix[1][1],-1.); gl_Position=vec4(position.xy,.99999,1.); }', 'in vec3 v; void main(){ O=vec4(deep(normalize(v)),1.); }', { depthWrite: false, depthTest: false }), T.Mesh, -9);
+
+  // 岩壁和谷底：格子跟著鏡頭走，但永遠落在同一組點上，走動時岩面不會游動
+  { const us = [], zs = []; for (let u = -18; u <= 18.01; u += .25) us.push(u); for (let u = 18.5, s = .5; u < 59; u += s, s = Math.min(3, s * 1.12)) { us.push(u); us.unshift(-u); }
+    for (let z = -16; z < 34; z += .25) zs.push(z); for (let z = 34; z < 64; z += .5) zs.push(z); for (let z = 64; z < 100; z += 1) zs.push(z); for (let z = 100; z <= 136; z += 2) zs.push(z);
+    const P = [], I = [], M = us.length; zs.forEach((z, j) => us.forEach((u, i) => { P.push(u, 0, z); if (i && j) { const k = j * M + i; I.push(k, k - M - 1, k - 1, k, k - M, k - M - 1); } }));
+    const g = buf(new T.BufferGeometry(), 'position', P, 3); g.setIndex(new T.BufferAttribute(new Uint32Array(I), 1)); U.snap = { value: 0 };
+    G.add('rock', g, G.mat('in vec3 position; uniform float snap; out vec3 w; out vec2 q; void main(){ q=vec2(position.x,position.z+snap); vec4 p=path(q.y); w=vec3(p.x+q.x,p.y+land(q).r,q.y); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
+      ROCK + 'in vec3 w; in vec2 q; void main(){ ' + DITHER + 'vec4 h=land(q); vec3 n=normalize(vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,.0004)),h.b)); O=vec4(rock(w,n,-h.a)*k*k,1.); }')); }
+
+  // 岩柱
+  G.pillars = G.add('rock', new T.BufferGeometry(), G.mat('in vec3 position, normal; out vec3 w, n; void main(){ w=position; n=normal; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }', ROCK + 'in vec3 w, n; void main(){ ' + DITHER + 'O=vec4(rock(w,normalize(n),0.)*k*k,1.); }'));
+
+  // 谷底和岩壁的點雲
+  { const n = 130000, r = rng(3), P = new Float32Array(n * 3); for (let i = 0; i < n; i++) { P[i * 3] = r() * 2 - 1; P[i * 3 + 1] = r(); P[i * 3 + 2] = r(); }
+    G.add('dust', buf(new T.BufferGeometry(), 'position', P, 3), G.mat(`in vec3 position; out vec3 c; void main(){ float z=position.z*120.; z+=120.*floor((eye.z+38.-z)/120.+.5); vec4 p=path(z); float t=position.x, k=position.y; float u=k<.5 ? sign(t)*(p.z-3.5+abs(t)*8.) : t*(k<.86?p.z:34.); vec4 h=land(vec2(u,z)); vec3 n=vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,0.)),h.b), w=vec3(p.x+u,p.y+h.r,z)+n*.05; k=fract(k*17.3+t*3.1);
+      vec2 s=sonarN(w,n,.8); float d=distance(w,eye), tw=.6+.4*sin(time*(1.+k*3.)+k*90.), bio=step(.972,k)*smoothstep(.45,.62,textureLod(N,vec2(w.x,z)*.0125,0.).g); float a=(s.x*2.2+s.y*.60*(.4+k))*(.35+k*.9);
+      c=mix(vec3(.04,.36,.55),vec3(.35,1.,.92),clamp(s.x*1.2,0.,1.))*a; c+=mix(vec3(.08,.85,.75),vec3(.55,.25,1.),step(.99,k))*bio*(.05*self+3.*s.x+1.3*s.y)*tw; c+=whaleLight(w,n)*(.3+k); c*=fogK(d)*1.2*smoothstep(1.5,5.,d);
+      gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); gl_PointSize=clamp((.045+.05*k+bio*.10)*res/gl_Position.w,1.,12.); if(max(c.g,c.b)<.004 || z<Z0+1. || z>Z0+RS*NZ-2.) gl_Position=vec4(2.,2.,2.,1.); }`,
+      'in vec3 c; void main(){ vec2 p=gl_PointCoord*2.-1.; O=vec4(c*max(exp(-dot(p,p)*4.)-.018,0.),1.); }', G.ADD), T.Points, 3); }
+
+  // 海葵：一叢一叢長在谷底，聲波經過一起亮
+  { const g = new T.InstancedBufferGeometry(), q = [], I = []; for (let i = 0; i <= 7; i++) { q.push(-1, i / 7, 0, 1, i / 7, 0); if (i) I.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2, i * 2 - 1, i * 2 + 1); } buf(g, 'position', q, 3); g.setIndex(I); G.weedGeo = g; g.instanceCount = 0;
+    buf(g, 'a', new Float32Array(4), 4, T.InstancedBufferAttribute); buf(g, 'b', new Float32Array(2), 2, T.InstancedBufferAttribute);
+    G.add('weed', g, G.mat('in vec3 position; in vec4 a; in vec2 b; out vec3 c; out vec2 q; void main(){ if(abs(a.z-eye.z-30.)>66.){ gl_Position=vec4(2.,2.,2.,1.); return; } float t=position.y; vec3 w=a.xyz; w.y+=t*a.w; w.x+=sin(time*.9+a.x*.6+t*1.6+b.y*2.)*t*t*.28; w.z+=cos(time*.7+a.z*.7+t*1.3)*t*t*.22; vec3 V=normalize(eye-w), s=normalize(cross(vec3(0.,1.,0.),V)); float d=distance(w,eye); w+=s*position.x*(.012+.035*smoothstep(.78,1.,t)+d*.0006); vec2 so=sonar(w); vec3 h=b.x<.45?vec3(.05,.95,.80):b.x<.8?vec3(.16,.42,1.):b.x<.95?vec3(.72,.22,1.):vec3(.35,.95,.40); c=h*(.03+.2*t+1.7*smoothstep(.72,1.,t))*(.05*self+3.2*so.x+1.5*so.y)*(.7+.3*sin(time*1.7+b.y*6.28))*fogK(d)*smoothstep(4.,10.,d); q=vec2(position.x,t); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
+      'in vec3 c; in vec2 q; void main(){ O=vec4(c*exp(-q.x*q.x*2.4)*smoothstep(1.,.80,q.y+q.x*q.x*.16),1.); }', Object.assign({ side: T.DoubleSide }, G.ADD)), T.Mesh, 3); }
+};
+
+/* 換一張圖：重做岩柱和海葵 */
+G.placeScene = map => {
+  const P = [], I = [], noise = Core.noise(), a = new V3(), b = new V3(), ax = new V3(), e1 = new V3(), e2 = new V3(), c = new V3(), v = new V3();
+  for (const q of map.rocks) {
+    a.set(...q.a); b.set(...q.b); ax.subVectors(b, a).normalize(); e1.set(ax.y > .9 ? 1 : 0, ax.y > .9 ? 0 : 1, 0).cross(ax).normalize(); e2.crossVectors(ax, e1); const base = P.length / 3;
+    for (let i = 0; i <= RINGV; i++) { const t = i / (RINGV - 1), cap = i === RINGV, R = cap ? .02 : map.rad(q, t); c.lerpVectors(a, b, Math.min(t, 1)); if (cap && !q.beam) c.addScaledVector(ax, R * 6 + .7);
+      for (let j = 0; j < RINGA; j++) { const an = j / RINGA * Math.PI * 2; v.copy(e1).multiplyScalar(Math.cos(an)).addScaledVector(e2, Math.sin(an)); const x = c.x + v.x * R, y = c.y + v.y * R, z = c.z + v.z * R;
+        const n = Core.tap(noise, x * .045 + y * .03 + q.seed, z * .045 - y * .037, 0) - .5, m = Core.tap(noise, x * .05 + q.seed, y * .06 + z * .05, 1) - .5, k = 1 + n * .55 + m * .30 + .05 * Math.sin(y * 5.3); P.push(c.x + v.x * R * k, c.y + v.y * R * k, c.z + v.z * R * k); } }
+    for (let i = 0; i < RINGV; i++) for (let j = 0; j < RINGA; j++) { const k = base + i * RINGA + j, l = base + i * RINGA + (j + 1) % RINGA; I.push(k, l, k + RINGA, l, l + RINGA, k + RINGA); }
+  }
+  const g = buf(new T.BufferGeometry(), 'position', P, 3); g.setIndex(new T.BufferAttribute(new Uint32Array(I), 1)); g.computeVertexNormals();
+  // 法線一律朝外：岩柱的軸線在裡面
+  G.pillars.geometry.dispose(); G.pillars.geometry = g;
+  const r = rng(map.seed * 31 + 5), A = [], B = [];
+  for (let z = 6; z < map.L + 30; z += 2.2 + r() * 2.6) { const w = map.hw(z), u = (r() < .5 ? -1 : 1) * w * (.35 + .6 * Math.sqrt(r())), hue = r(), m = 14 + r() * 46 | 0; for (let i = 0; i < m; i++) { const an = r() * 6.28, d = Math.sqrt(r()) * (.5 + r() * 1.1), Z = z + Math.sin(an) * d, x = map.cx(Z) + u + Math.cos(an) * d, y = map.height(x, Z); if (y - map.fy(Z) > 4) continue; A.push(x, y - .05, Z, (.35 + r() * 1.1) * (1.2 - d * .35)); B.push(hue, r()); } }
+  buf(G.weedGeo, 'a', A, 4, T.InstancedBufferAttribute); buf(G.weedGeo, 'b', B, 2, T.InstancedBufferAttribute); G.weedGeo.instanceCount = B.length / 2; G.weedGeo._maxInstanceCount = undefined;
+};
+})();
