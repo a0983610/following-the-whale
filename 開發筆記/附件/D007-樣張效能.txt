@@ -1,0 +1,18 @@
+2026-12-23　樣張/深海.html　Playwright headless Chromium，1920x1080
+啟動參數：--use-angle=d3d11 --enable-gpu --ignore-gpu-blocklist
+開頁後等 4.5 秒，再連續量 8 秒。電腦上其他程式照常開著。
+
+載入 865 ms
+顯卡：ANGLE (Intel, Intel(R) UHD Graphics 770 (0x0000A780) Direct3D11 vs_5_0 ps_5_0, D3D11)
+fps 60
+95% 每幀 16.7 ms
+最久一幀 16.8 ms
+顯卡中位 9 ms
+顯卡最高 11.5 ms
+內部解析度 0.85
+點一下有新聲波：true
+頁面錯誤：無
+對外連網：無
+
+同一天稍早，搬進專案之前的同一張樣張（開頁後等 5 秒，量 5 秒）：
+載入 980 ms　fps 59.8　95% 每幀 16.8 ms　最久 33.4 ms　顯卡 8.6 ms　內部解析度 0.85
