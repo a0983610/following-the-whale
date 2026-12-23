@@ -19,22 +19,22 @@ const keys = {}, mouse = { x: 0, y: 0, on: false, L: false, R: false }, input = 
 const axis = v => { const a = Math.abs(v); return a < .07 ? 0 : Math.sign(v) * Math.min(1, (a - .07) / .93) ** 1.25; };
 function read() {
   const kx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), ky = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0); if (kx || ky) mouse.on = false;
-  const s = Math.min(innerWidth, innerHeight * 1.7) * .40; input.turn = kx || (mouse.on ? axis(mouse.x / s) : 0); input.lift = ky || (mouse.on ? axis(-mouse.y / (s * .72)) : 0); input.sing = !!(keys.Space || mouse.L); input.quiet = !!(keys.ShiftLeft || keys.ShiftRight || mouse.R); return input;
+  const s = Math.min(innerWidth, innerHeight * 1.7) * .40; input.turn = kx || tc.vx || (mouse.on ? axis(mouse.x / s) : 0); input.lift = ky || tc.vy || (mouse.on ? axis(-mouse.y / (s * .72)) : 0); input.sing = !!(keys.Space || mouse.L || tc.sing !== null); input.quiet = !!(keys.ShiftLeft || keys.ShiftRight || mouse.R || tc.quiet !== null); return input;
 }
-addEventListener('pointermove', e => { if (mode === 'photo') return Photo.move(e); const x = e.clientX - innerWidth / 2, y = e.clientY - innerHeight / 2; if (!mouse.on && Math.hypot(x - mouse.x, y - mouse.y) < 3) return; mouse.x = x; mouse.y = y; mouse.on = true; guide.kb = false; });
-addEventListener('pointerdown', e => { if (e.target.closest('.hit')) return; Sound.unlock(); if (mode === 'photo') return Photo.down(e); if (mode === 'title' && e.button === 0) return begin(); if (e.button === 0) mouse.L = true; if (e.button === 2) mouse.R = true; });
+addEventListener('pointermove', e => { if (e.pointerType === 'touch') return touchMove(e); if (e.movementX || e.movementY) touchUI(false); if (mode === 'photo') return Photo.move(e); const x = e.clientX - innerWidth / 2, y = e.clientY - innerHeight / 2; if (!mouse.on && Math.hypot(x - mouse.x, y - mouse.y) < 3) return; mouse.x = x; mouse.y = y; mouse.on = true; guide.kb = false; });
+addEventListener('pointerdown', e => { if (e.pointerType === 'touch') return touchDown(e); touchUI(false); if (e.target.closest('.hit')) return; Sound.unlock(); if (mode === 'photo') return Photo.down(e); if (mode === 'title' && e.button === 0) return begin(); if (e.button === 0) mouse.L = true; if (e.button === 2) mouse.R = true; });
 addEventListener('wheel', e => { if (mode === 'photo') Photo.wheel(e); }, { passive: true });
-addEventListener('pointerup', e => { if (mode === 'photo') return Photo.up(e); if (e.button === 0) mouse.L = false; if (e.button === 2) mouse.R = false; }); addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('pointerup', e => { if (e.pointerType === 'touch') return touchUp(e, true); if (mode === 'photo') return Photo.up(e); if (e.button === 0) mouse.L = false; if (e.button === 2) mouse.R = false; }); addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
-  if (/^(Space|Arrow)/.test(e.code) && !e.target.closest('input')) e.preventDefault(); if (e.repeat) return; Sound.unlock();
+  if (/^(Space|Arrow)/.test(e.code) && !e.target.closest('input')) e.preventDefault(); if (e.repeat) return; Sound.unlock(); touchUI(false);
   if (mode === 'photo') { if (e.code === 'Escape' || e.code === 'KeyC') return unshoot(); if (e.code === 'Enter' && !e.target.closest('button')) return Photo.save(); if (e.code === 'KeyH') return document.body.classList.toggle('bare'); if (e.code === 'KeyM') return mute(); return e.target.closest('input') && /^Arrow/.test(e.code) ? null : Photo.key(e.code, true); }
   keys[e.code] = true; if (/^(Space|Shift|Arrow|Key[WASD])/.test(e.code)) guide.kb = true;
   if (mode === 'title' && (e.code === 'Space' || e.code === 'Enter')) { keys.Space = false; return begin(); }
   if (e.code === 'Escape' || e.code === 'KeyP') { if (mode === 'run') pause(); else if (mode === 'pause') resume(); } if (e.code === 'KeyC') shoot(); if (e.code === 'KeyM') mute(); if (e.code === 'KeyH') document.body.classList.toggle('bare');
 });
 addEventListener('keyup', e => { keys[e.code] = false; Photo.key(e.code, false); });
-const drop = () => { for (const k in keys) keys[k] = false; for (const k in Photo.keys) Photo.key(k, false); mouse.L = mouse.R = false; };
-const away = () => { drop(); if (mode === 'run' && !api.keepOnBlur) pause(); }; addEventListener('blur', away); document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
+const drop = () => { for (const k in keys) keys[k] = false; for (const k in Photo.keys) Photo.key(k, false); mouse.L = mouse.R = false; letGo(); };
+const away = () => { drop(); if (mode === 'run' && !api.keepOnBlur) pause(); }; addEventListener('blur', away); document.addEventListener('visibilitychange', () => { if (document.hidden) away(); if (G.touch && mode !== 'pause') Sound.suspend(document.hidden); });      // 手機切到別的 App 還會繼續出聲，要自己停
 
 /* ---------- 畫面上的字 ---------- */
 const show = (id, on) => $(id).classList.toggle('on', on);
@@ -75,7 +75,41 @@ function finish(w) {
   ended = true; document.body.classList.remove('playing'); const s = Score.make(w, store.get(BEST)); if (s.better) store.set(BEST, s.keep); $('word').textContent = s.word; $('stats').innerHTML = s.rows.map(q => `<div><dt>${q[0]}</dt><dd>${q[1]}</dd></div>`).join(''); $('way').innerHTML = Score.chart(w); $('life').innerHTML = Score.life(s); $('best').textContent = s.note; show('hud', false); show('end', true);
 }
 $('shoot').onclick = $('shootEnd').onclick = shoot; $('leave').onclick = unshoot; $('dark').onclick = () => Photo.clear(); $('save').onclick = () => Photo.save();
-$('resume').onclick = resume; $('mute').onclick = mute; $('restart').onclick = $('again').onclick = () => again();
+$('resume').onclick = () => { resume(); immerse(); }; $('mute').onclick = mute; $('restart').onclick = $('again').onclick = () => again(); $('pauseBtn').onclick = pause;
+
+/* ---------- 觸控：左半邊按住滑是方向、右半邊是出聲、靜默一顆鈕，兩根拇指同時用（D029） ---------- */
+const REACH = 56, fingers = new Map(), tc = { on: false, steer: null, sing: null, quiet: null, x: 0, y: 0, vx: 0, vy: 0 };      // REACH：手指滑開幾個像素算轉到底
+/* 最後用的是手指還是鍵盤滑鼠，畫面上的按鈕和說明就跟著換 */
+function touchUI(on) { if (tc.on === on) return; tc.on = guide.touch = on; document.body.classList.toggle('touch', on); mouse.on = false; if (!on) letGo(); }
+const mark = (id, x, y) => { const e = $(id); e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; e.classList.add('on'); };
+function touchDown(e) {
+  touchUI(true); if (e.target.closest('.hit')) return; const x = e.clientX, y = e.clientY; fingers.set(e.pointerId, { x, y, title: mode === 'title' });
+  if (mode === 'photo') return fingers.size === 1 ? Photo.down(e) : Photo.grip(null); if (mode !== 'run' || ended) return;
+  if (x < innerWidth / 2) { if (tc.steer === null) { tc.steer = e.pointerId; tc.x = x; tc.y = y; mark('stick', x, y); $('knob').style.transform = ''; $('zoneL').classList.add('used'); } }
+  else if (tc.sing === null) { tc.sing = e.pointerId; mark('grip', x, y); $('zoneR').classList.add('used'); }
+}
+function touchMove(e) {
+  const f = fingers.get(e.pointerId); if (!f) return; const x = e.clientX, y = e.clientY, dx = x - f.x, dy = y - f.y, o = fingers.size === 2 ? [...fingers.values()].find(q => q !== f) : null;
+  if (mode === 'photo') { if (o) { Photo.zoom(Math.max(20, Math.hypot(f.x - o.x, f.y - o.y)) / Math.max(20, Math.hypot(x - o.x, y - o.y))); Photo.pan(dx / 2, dy / 2); } else if (fingers.size === 1) Photo.move(e); }
+  f.x = x; f.y = y; if (e.pointerId !== tc.steer) return;
+  // 滑過頭時中心跟著手指走，往回滑馬上就會轉回來
+  const a = x - tc.x, b = y - tc.y, d = Math.hypot(a, b); if (d > REACH) { tc.x = x - a / d * REACH; tc.y = y - b / d * REACH; mark('stick', tc.x, tc.y); }
+  tc.vx = axis((x - tc.x) / REACH); tc.vy = axis((tc.y - y) / REACH); $('knob').style.transform = `translate(${(x - tc.x).toFixed(1)}px,${(y - tc.y).toFixed(1)}px)`;
+}
+/* 手指要等放開，瀏覽器才肯出聲、才肯滿版，所以標題是放開才開始。lift：真的放開，不是被系統收走 */
+function touchUp(e, lift) {
+  const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (lift && mode !== 'pause') Sound.unlock();
+  if (mode === 'photo' && f) { if (fingers.size === 1) Photo.grip([...fingers.values()][0]); else if (lift) Photo.up(e); else Photo.grip(null); }
+  if (e.pointerId === tc.steer) { tc.steer = null; tc.vx = tc.vy = 0; $('stick').classList.remove('on'); } if (e.pointerId === tc.sing) { tc.sing = null; $('grip').classList.remove('on'); } if (e.pointerId === tc.quiet) { tc.quiet = null; $('quietBtn').classList.remove('held'); }
+  if (lift && f && f.title && mode === 'title') { begin(); immerse(); }
+}
+function letGo() { fingers.clear(); tc.steer = tc.sing = tc.quiet = null; tc.vx = tc.vy = 0; for (const id of ['stick', 'grip']) $(id).classList.remove('on'); $('quietBtn').classList.remove('held'); }
+$('quietBtn').addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && tc.quiet === null) { tc.quiet = e.pointerId; $('quietBtn').classList.add('held'); } }); addEventListener('pointercancel', e => touchUp(e, false));
+/* 手機：滿版、轉成橫的。iPhone 的瀏覽器兩樣都不給，就照原本的樣子玩。按返回鍵離開滿版等於暫停 */
+async function immerse() { if (!G.touch || document.fullscreenElement) return; try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch (e) { /* 沒有就算了 */ } }
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) away(); }); if (!document.fullscreenEnabled) document.body.classList.add('nofull');
+/* 切出去太久，系統可能把顯示卡的東西整個收走，畫面會變黑，只能重新載入 */
+$('view').addEventListener('webglcontextlost', () => { mode = 'lost'; Sound.suspend(true); show('lost', true); }); $('reload').onclick = () => location.reload(); touchUI(G.touch);
 
 /* ---------- 規則裡發生的事，變成聲音和畫面 ---------- */
 let kick = 0, shake = 0; const right = new V3(), tmp = new V3(), look = new V3();
@@ -114,7 +148,7 @@ function camera(w, dt) {
   if (w.duet) { duoS = Rules.stage(map, w.stage); duoT = w.duet.wt || 0; duoV = Math.min(1, duoV + dt / 3.6); duoW = damp(duoW, w.duet.won ? w.kin ? .4 + .6 * smooth(.8, 11, duoT) : smooth(.6, 7, duoT) : w.kin ? .4 : 0, w.kin ? 1.1 : 1.6, dt); } else duoV = Math.max(0, duoV - dt / 3.2);
   if (duoV > 0 && duoS) {
     const s = duoS, big = duoS.i === map.stages.length - 1, a = s.yaw + .16 * Math.sin(time * .11) * (1 - duoW) + duoW * (.38 + duoT * .016), up = big ? smooth(.4, 1, duoW) : 0, low = Math.min(1, duoW / .4), D = big ? mix(11.5, 15, low) + (12 + 5 * smooth(10, 26, duoT)) * up : mix(11.5, 23, duoW), fx = Math.sin(a), fz = Math.cos(a), px = mouse.on ? clamp(mouse.x / innerWidth, -.5, .5) : 0, py = mouse.on ? clamp(mouse.y / innerHeight, -.5, .5) : 0;
-    df.set(s.x - fx * D, s.y + (big ? mix(3.0, 5.5, low) + (33 + 9 * smooth(10, 26, duoT)) * up : mix(3.0, 9.2, duoW)), s.z - fz * D); const fw = big ? mix(9, 1, up) : mix(9, 2, duoW), sd = big && w.state === 'end' ? 9 * smooth(0, 4, w.st) : 0;      // 出現成績時把船讓到右邊
+    df.set(s.x - fx * D, s.y + (big ? mix(3.0, 5.5, low) + (33 + 9 * smooth(10, 26, duoT)) * up : mix(3.0, 9.2, duoW)), s.z - fz * D); const out = big && w.state === 'end' ? smooth(0, 4, w.st) : 0, tall = cam.zoom < 1, fw = (big ? mix(9, 1, up) : mix(9, 2, duoW)) - (tall ? 24 * out : 0), sd = tall ? 0 : (innerHeight > 520 ? 9 : 34) * out;      // 出現成績時把船讓到右邊；手機橫拿時字佔得寬，要讓更多，直拿時讓到上面
     da.set(s.x + fx * fw + fz * (sd - px * 5), s.y + (big ? mix(1.5, 3.6, low) * (1 - up) : 1.5) - py * 3, s.z + fz * fw - fx * (sd - px * 5)); const u = smooth(0, 1, duoV); from.lerp(df, u); aim.lerp(da, u);
   } else duoW = 0;
   { tmp.copy(from).add(off); const n = map.hit(tmp.x, tmp.y, tmp.z, .9); if (n) off.addScaledVector(look.set(n.nx, n.ny * .6, n.nz), 5 * dt); else off.multiplyScalar(Math.exp(-dt * .7)); if (!G.placed) off.set(0, 0, 0); if (off.length() > 3) off.setLength(3); from.add(off); }      // 鏡頭碰到岩石就被推開
@@ -140,7 +174,7 @@ function draw() {
   R.setRenderTarget(rtS); R.clear(); R.render(G.scene, cam); const b = bloom.run(rtS, .35, 1.2), u = comp.uniforms; u.t.value = rtS.texture; u.b.value = b; G.blit(comp, rtC); fin.uniforms.t.value = rtC.texture; fin.uniforms.time.value = time; G.blit(fin);
 }
 function hud(w, dt) {
-  { const deep = z => 240 + (map.fy(map.start.z) - map.fy(z)) * 30, now = Math.max(200, deep(w.z) - (w.y - map.fy(w.z) - map.start.h) * 9); $('depth').textContent = Math.round(now); $('left2').textContent = Math.max(0, Math.round(deep(map.end + 8) - now)); } hold = w.hold > .09 ? clamp(w.hold / K.HOLD) : 0; const a = $('aim'), on = mouse.on || hold > 0; a.style.transform = `translate(${mouse.on ? mouse.x : 0}px,${mouse.on ? mouse.y : 0}px)`; a.style.opacity = on && (w.state === 'run' || (w.state === 'duet' && hold)) ? (hold ? 1 : .38) : 0; a.style.setProperty('--h', hold); a.classList.toggle('full', hold >= 1); hints(w, dt); marks(w); $('hud').classList.toggle('singing', !!w.duet);
+  { const deep = z => 240 + (map.fy(map.start.z) - map.fy(z)) * 30, now = Math.max(200, deep(w.z) - (w.y - map.fy(w.z) - map.start.h) * 9); $('depth').textContent = Math.round(now); $('left2').textContent = Math.max(0, Math.round(deep(map.end + 8) - now)); } hold = w.hold > .09 ? clamp(w.hold / K.HOLD) : 0; const a = $('aim'), on = mouse.on || hold > 0; a.style.transform = `translate(${mouse.on ? mouse.x : 0}px,${mouse.on ? mouse.y : 0}px)`; a.style.opacity = on && (w.state === 'run' || (w.state === 'duet' && hold)) ? (hold ? 1 : .38) : 0; a.style.setProperty('--h', hold); a.classList.toggle('full', hold >= 1); if (tc.sing !== null) { $('grip').style.setProperty('--h', hold); $('grip').classList.toggle('full', hold >= 1); } hints(w, dt); marks(w); $('hud').classList.toggle('singing', !!w.duet);
 }
 function step(raw) {
   const dt = Math.min(raw * api.rate, api.rate > 1 ? .3 : .1), w = world;      // 平常最多補 0.1 秒；測試快轉時可以一格走多一點
@@ -158,7 +192,7 @@ function render(dt) {
   Sound.update({ speed: w.v / K.SPEED, quiet: w.quiet, dread: w.dread, charge: hold, scrape: w.scrape > 0 && w.state === 'run', deep: clamp(w.z / map.L), hush: mode === 'title' ? .35 : mode === 'photo' ? .8 : w.duet ? .45 : black * .7, alive: w.state !== 'empty' && mode !== 'title', whale: side(w.whale.x, w.whale.y, w.whale.z), place: place(w) });
 }
 function frame(now) {
-  requestAnimationFrame(frame); const raw = Math.max(0, (now - last) / 1000); last = now; if (mode === 'load' || (mode === 'pause' && !api.manual)) return;
+  requestAnimationFrame(frame); const raw = Math.max(0, (now - last) / 1000); last = now; if (mode === 'load' || mode === 'lost' || (mode === 'pause' && !api.manual)) return;
   const t0 = performance.now(); G.beginGpu(); step(raw); G.endGpu(); G.govern(raw); api.cpu = mix(api.cpu, performance.now() - t0, .05); if (api.onFrame) api.onFrame(raw);
 }
 
@@ -167,7 +201,8 @@ async function load(no, tell = () => { }) { map = Canyon.make(no, { lazy: true }
 async function boot() {
   const t0 = performance.now(), bar = p => { $('bar').style.transform = `scaleX(${p})`; api.bar.push(p); }; bar(.03); await nap(); await nap(); Core.noise(); bar(.12); await nap(); await load(mapNo, p => bar(.12 + .3 * p));
   bar(.45); await nap(); G.buildScene(map); G.buildWhale(); bar(.55); await nap(); G.buildLife(); G.buildSub(); G.buildName(); G.placeScene(map); G.placeLife(map); bar(.62); await nap();
-  G.onSize((w, h, W, H) => { if (rtS) { rtS.dispose(); rtC.dispose(); } rtS = G.rt(w, h, { depthBuffer: true }); rtC = G.rt(w, h, { type: T.UnsignedByteType }); bloom.size(w, h); cam.aspect = W / H; cam.updateProjectionMatrix(); U.res.value = h / (2 * Math.tan(cam.fov * Math.PI / 360)); comp.uniforms.asp.value.set(W / H, 1); fin.uniforms.px.value.set(1 / w, 1 / h); });
+  G.onSize((w, h, W, H) => { if (rtS) { rtS.dispose(); rtC.dispose(); } rtS = G.rt(w, h, { depthBuffer: true }); rtC = G.rt(w, h, { type: T.UnsignedByteType }); bloom.size(w, h); cam.aspect = W / H; cam.zoom = W < H ? (W / H) ** .55 : 1; cam.updateProjectionMatrix(); U.res.value = h * cam.zoom / (2 * Math.tan(cam.fov * Math.PI / 360));      // 直的畫面：上下看多一點，左右才不會窄到只剩一條縫
+    comp.uniforms.asp.value.set(W / H, 1); fin.uniforms.px.value.set(1 / w, 1 / h); });
   toTitle(); mode = 'load'; for (const s of G.shades) { s.core.visible = true; for (const v of s.veils) v.visible = true; } R.setRenderTarget(rtS); let done = false; R.compileAsync(G.scene, cam).then(() => { done = true; }); let p = .62; const t1 = performance.now(); while (!done && performance.now() - t1 < 4000) { p += (.93 - p) * .06; bar(p); await nap(); }      // 最多等 4 秒：顯卡被別的程式佔滿時，瀏覽器可能一直不回報編好了，直接畫第一格它就會編完
   Sound.prepare(); world.pulses = []; render(.016); G.gl.finish(); bar(1); await nap(); label(); api.bootMs = performance.now() - t0; mode = 'title'; last = performance.now(); show('loading', false); window.ready = true;
 }
@@ -188,7 +223,7 @@ const api = window.__game = {
     const i = o.stage ?? 1; api.jump({ z: map.stages[i].end - 1, energy: o.energy, shade: null }); const w = world, s = Rules.stage(map, i); w.wisps = []; Rules.startDuet(w); w.x = s.x; w.y = s.y; w.z = s.z; w.yaw = s.yaw; w.v = 0; w.vel = { x: 0, y: 0, z: 0 }; const d = w.duet; d.tries = o.tries || 0; if (o.part) { d.part = o.part; d.song = d.songs[o.part]; w.kin = 3 * o.part; } if (o.phase) { d.phase = o.phase; d.i = d.song.length; } duoV = 1; duoW = 0; duoS = s; G.placed = true;
     if (o.wt) { if (d.songs.length > 1) { d.part = 2; d.song = d.songs[2]; w.kin = 9; } w.whale.away = 0; d.won = true; d.phase = 'yes'; d.heard = d.song.slice(); w.joy = clamp(o.wt / 2.5); d.wt = o.wt; duoW = smooth(.6, 7, o.wt); for (const t of [.05, 1.7, 3.6, 5.8, 8.2]) if (o.wt > t) w.pulses.push({ x: s.x, y: s.y + 3, z: s.z + 12, t: w.time - (o.wt - t), range: 95, loud: 0, power: 1.1, long: true, told: [] }); }
   },
-  get guide() { return guide; }, get since() { return since; }, shoot, unshoot, hush() { guide.off = true; }, teach() { guide = Guide.create(); }, toTitle, begin, draw: (dt = 0) => render(dt),
+  get guide() { return guide; }, get since() { return since; }, shoot, unshoot, hush() { guide.off = true; }, teach() { guide = Guide.create(); guide.touch = tc.on; }, toTitle, begin, draw: (dt = 0) => render(dt),
   /* 讀畫面：把現在這一格畫好，回傳一塊區域的平均亮度（0～255） */
   read(x = 0, y = 0, w = 1, h = 1) { render(0); const W = rtC.width, H = rtC.height, X = Math.floor(x * W), Y = Math.floor(y * H), ww = Math.max(1, Math.floor(w * W)), hh = Math.max(1, Math.floor(h * H)), d = new Uint8Array(ww * hh * 4); R.readRenderTargetPixels(rtC, X, Y, ww, hh, d); const s = [0, 0, 0]; let top = 0; for (let i = 0; i < d.length; i += 4) { s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; top = Math.max(top, d[i + 1]); } return { r: s[0] / ww / hh, g: s[1] / ww / hh, b: s[2] / ww / hh, top, d: api.raw ? Array.from(d) : null, w: ww, h: hh }; },
 };

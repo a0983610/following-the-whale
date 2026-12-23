@@ -1,7 +1,7 @@
 /* ============================================================
    guide.js — 邊玩邊教：現在該跟玩家說哪一句（見 開發筆記 D021）
    兩種話：「課」一次只教一件事，玩家做到了才換下一句；「插話」是剛剛發生了什麼、為什麼。插話優先。
-   只決定說什麼，不碰畫面，node 能直接測。kb：玩家用鍵盤，就講鍵盤的鍵。
+   只決定說什麼，不碰畫面，node 能直接測。kb：玩家用鍵盤，就講鍵盤的鍵；touch：用手指，就講畫面的哪一邊。
    ============================================================ */
 (function (root, make) {
   const node = typeof module !== 'undefined' && module.exports, api = make(node ? require('./rules.js') : root.Rules);
@@ -9,14 +9,14 @@
 })(typeof window !== 'undefined' ? window : globalThis, function (Rules) {
 'use strict';
 const { K } = Rules, { abs, hypot } = Math;
-const TAP = g => g.kb ? '<b>空白鍵</b>' : '<b>左鍵</b>', HUSH = g => g.kb ? '<b>Shift</b>' : '<b>右鍵</b>', sung = w => w.count.short + w.count.long;
+const TAP = g => g.touch ? '<b>右半邊</b>' : g.kb ? '<b>空白鍵</b>' : '<b>左鍵</b>', HUSH = g => g.touch ? '<b>靜默</b>' : g.kb ? '<b>Shift</b>' : '<b>右鍵</b>', sung = w => w.count.short + w.count.long;
 const ahead = (w, d) => w.wisps.some(q => q.on && q.z > w.z + 3 && hypot(q.x - w.x, q.y - w.y, q.z - w.z) < d), dark = w => Rules.lit(w, w.x + Math.sin(w.yaw) * 12, w.y, w.z + Math.cos(w.yaw) * 12) < .3;
 const hunting = w => w.shades.some(s => s.state !== 'leave');
 
 /* 課：when 時機到了才說、done 做到了就換下一句、max 最多說幾秒、skip 已經用不上就跳過、once 被打斷就不再說 */
 const LESSONS = [
   { key: 'goal', text: () => '跟著那頭鯨，潛到海的<b>最底</b>', max: 4 },
-  { key: 'steer', text: g => g.kb ? '按 <b>W A S D</b> 轉方向' : '移動<b>滑鼠</b>轉方向', done: (w, g) => g.steer > .7, max: 9 },
+  { key: 'steer', text: g => g.touch ? '按住<b>左半邊</b>，往想去的方向滑' : g.kb ? '按 <b>W A S D</b> 轉方向' : '移動<b>滑鼠</b>轉方向', done: (w, g) => g.steer > .7, max: 9 },
   { key: 'short', when: dark, text: (g, w) => Rules.dim(w) > 6 ? `點一下${TAP(g)}，出一聲　聽聽看遠處有什麼` : `看不到路了　點一下${TAP(g)}，出一聲`, start: (w, g) => { g.n = sung(w); }, done: (w, g) => sung(w) > g.n, max: 1e9 },
   { key: 'cost', text: () => '每出一聲，船的<b>暖光</b>就小一點。暖光就是你的電', max: 5 },
   { key: 'wisp', when: w => ahead(w, 24), text: () => '綠色的小光團是電，開過去撿', start: (w, g) => { g.n = w.count.wisp; }, done: (w, g) => w.count.wisp > g.n, max: 9, skip: w => w.stage > 0 },
@@ -43,7 +43,7 @@ const DUET = {
   listen: (g, d) => d.solo ? (d.tries >= 2 ? '唱唱看：<b>短、長</b>' : '唱一句你學過的　看牠聽不聽得到') : d.tries >= 2 ? `照著上面的記號唱：<b>${d.song.map(q => q ? '長' : '短').join('、')}</b>` : d.part ? '換你唱' : `換你唱回去　點一下${TAP(g)}是<b>短</b>，按住再放開是<b>長</b>`, no: (g, d) => d.solo ? '沒有回應　再唱一次' : '不太一樣，牠再唱一次',
 };
 
-const create = () => ({ i: 0, on: false, t: 0, rest: .9, steer: 0, n: 0, say: null, queue: [], said: {}, kb: false, off: false, cheer: 0, show: null });
+const create = () => ({ i: 0, on: false, t: 0, rest: .9, steer: 0, n: 0, say: null, queue: [], said: {}, kb: false, touch: false, off: false, cheer: 0, show: null });
 /* 發生事情時叫一次 */
 function tell(g, name, e = {}) {
   const s = SAY[name]; if (!s || g.off || (g.said[name] || 0) >= s.times) return; if (!s.now && (g.queue.some(q => q.name === name) || (g.say && g.say.name === name))) return;

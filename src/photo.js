@@ -10,6 +10,9 @@ let map, world, hooks, yaw = 0, pitch = 0, fov = 60, drag = null, room = REACH, 
 
 const aim = () => { dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)); side.set(-Math.cos(yaw), 0, Math.sin(yaw)); };
 const slide = () => { const p = Photo.waves[Photo.waves.length - 1], e = $('wave'); e.disabled = !p; if (p) e.value = p.R; };
+const half = () => Math.tan(fov * Math.PI / 360) / cam.zoom;      // 畫面上下一半有多寬（離鏡頭 1 公尺處）。直著拿手機時 zoom 小於 1
+/* 挪鏡頭：碰到岩石就滑開，不會鑽進牆裡；也不會離船太遠 */
+const nudge = (x, y, z) => { v.set(at.x + x, at.y + y, at.z + z); for (let i = 0; i < 24; i++) { const n = map.hit(v.x, v.y, v.z, .8); if (!n) break; v.x += n.nx * .08; v.y += n.ny * .08; v.z += n.nz * .08; } if (!map.hit(v.x, v.y, v.z, .7)) at.copy(v); go.subVectors(at, home); if (go.length() > room) at.copy(home).addScaledVector(go.normalize(), room); };
 const Photo = window.Photo = {
   on: false, waves: [], dark: false,
   enter(m, w, h) {
@@ -20,11 +23,11 @@ const Photo = window.Photo = {
   /* 每格：移動鏡頭、把自己放的聲波往外推 */
   step(dt) {
     aim(); go.set(0, 0, 0); const k = (a, b) => (keys[a] || (b && keys[b]) ? 1 : 0); go.addScaledVector(dir, k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown')).addScaledVector(side, k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft')); go.y += k('KeyE') - k('KeyQ'); if (go.lengthSq() > 1) go.normalize(); const S = 9 * clamp(fov / 60, .35, 1); for (const a of ['x', 'y', 'z']) vel[a] = damp(vel[a], go[a] * S, 6, dt);
-    v.copy(at).addScaledVector(vel, dt); for (let i = 0; i < 24; i++) { const n = map.hit(v.x, v.y, v.z, .8); if (!n) break; v.x += n.nx * .08; v.y += n.ny * .08; v.z += n.nz * .08; } if (!map.hit(v.x, v.y, v.z, .7)) at.copy(v); go.subVectors(at, home); if (go.length() > room) at.copy(home).addScaledVector(go.normalize(), room);      // 碰到岩石就滑開，不會鑽進牆裡；也不會離船太遠
+    nudge(vel.x * dt, vel.y * dt, vel.z * dt);
     for (const p of Photo.waves) if (!p.held && p.R < GOAL - .05) { p.R += Math.min(K.WAVE, (GOAL - p.R) * 2.4 + .4) * dt; if (p === Photo.waves[Photo.waves.length - 1]) $('wave').value = p.R; }
     Photo.look();
   },
-  look() { aim(); cam.position.copy(at); cam.fov = fov; cam.updateProjectionMatrix(); cam.lookAt(v.copy(at).add(dir)); cam.updateMatrixWorld(); U.res.value = G.quality.h / (2 * Math.tan(fov * Math.PI / 360)); },
+  look() { aim(); cam.position.copy(at); cam.fov = fov; cam.updateProjectionMatrix(); cam.lookAt(v.copy(at).add(dir)); cam.updateMatrixWorld(); U.res.value = G.quality.h / (2 * half()); },
   /* 從畫面上的一點放一圈聲波：那個方向最近的岩石前面；沒有岩石就放在水中間 */
   place(x, y) {
     Photo.look(); v.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2, .5).unproject(cam).sub(at).normalize(); const d = map.ray(at.x, at.y, at.z, v.x, v.y, v.z, 60), D = d < 60 ? Math.max(.5, d - 1.2) : 24; Photo.dark = false; Photo.waves.push({ x: at.x + v.x * D, y: at.y + v.y * D, z: at.z + v.z * D, R: .2, range: FAR, power: 1, long: true }); if (Photo.waves.length > 3) Photo.waves.shift(); slide(); hooks.sound('ping', { long: true, pan: 0 });
@@ -35,10 +38,15 @@ const Photo = window.Photo = {
     try { hooks.sound('shutter'); $('flash').classList.remove('go'); void $('flash').offsetWidth; $('flash').classList.add('go'); const blob = await G.shoot(W, H, () => { Photo.look(); hooks.draw(); }); const a = document.createElement('a'), url = URL.createObjectURL(blob); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 20000); $('saved').textContent = `存好了：${name}（${W}×${H}）`; return { name, W, H, size: blob.size }; }
     catch (e) { $('saved').textContent = '存不下來，再試一次看看'; return null; } finally { busy = false; }
   },
-  down(e) { if (e.button === 0) { drag = { x: e.clientX, y: e.clientY, far: 0 }; } },
-  move(e) { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y, s = fov / innerHeight * Math.PI / 180; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.abs(dx) + Math.abs(dy); if (drag.far > 5) { yaw += dx * s; pitch = clamp(pitch + dy * s, -1.45, 1.45); } },      // 抓著畫面拖：往右拖，景就往右走
-  up(e) { if (drag && drag.far <= 5 && e.button === 0) Photo.place(e.clientX, e.clientY); drag = null; },
-  wheel(e) { fov = clamp(fov * Math.exp(e.deltaY * .0011), 16, 85); },
+  down(e) { if (e.button === 0) { drag = { x: e.clientX, y: e.clientY, far: 0, slop: e.pointerType === 'touch' ? 14 : 5 }; } },      // slop：動不到這麼多像素就算點一下，手指比滑鼠會抖
+  move(e) { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y, s = 2 * Math.atan(half()) / innerHeight; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.abs(dx) + Math.abs(dy); if (drag.far > drag.slop) { yaw += dx * s; pitch = clamp(pitch + dy * s, -1.45, 1.45); } },      // 抓著畫面拖：往右拖，景就往右走
+  up(e) { if (drag && drag.far <= drag.slop && e.button === 0) Photo.place(e.clientX, e.clientY); drag = null; },
+  wheel(e) { Photo.zoom(Math.exp(e.deltaY * .0011)); },
+  zoom(k) { fov = clamp(fov * k, 16, 85); },
+  /* 兩根手指（D029）：第二根放下來就不是在點、也不是在轉；放開一根，剩下那根接著轉 */
+  grip(f) { drag = f ? { x: f.x, y: f.y, far: 99, slop: 14 } : null; },
+  /* 兩指一起滑：抓著 14 公尺外的景物拖，往右拖就往右走。滑很快時分幾小步走，才不會跳過岩柱 */
+  pan(dx, dy) { const s = 28 * half() / innerHeight, m = cam.matrixWorld.elements, x = -dx * s, y = dy * s, n = Math.ceil(Math.hypot(x, y) / .5); for (let i = 0; i < n; i++) nudge((m[0] * x + m[4] * y) / n, (m[1] * x + m[5] * y) / n, (m[2] * x + m[6] * y) / n); },
   key(code, on) { keys[code] = on; }, get keys() { return keys; },
   get view() { return { x: at.x, y: at.y, z: at.z, yaw, pitch, fov }; }, turn(y, p) { yaw = y; if (p !== undefined) pitch = p; },
 };

@@ -2,15 +2,15 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#01060a">
 <title>尋鯨</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23031018'/%3E%3Cpath d='M4 17c5-7 14-8 20-3 2 0 3-2 5-3-1 3-1 6 0 9-2-1-3-3-5-3-6 5-15 5-20 0z' fill='%2338d6d0'/%3E%3Ccircle cx='9' cy='25' r='1.6' fill='%23ff9a3c'/%3E%3C/svg%3E">
 <style>
   :root { --ink: #dff4f6; --dim: rgba(190, 226, 232, .62); --cold: #6fe6e0; --warm: #ffab5c; --ming: "Noto Serif TC", "Source Han Serif TC", "PMingLiU", "MingLiU", serif; --hei: "Microsoft JhengHei Light", "Microsoft JhengHei UI Light", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #000304; overflow: hidden; color: var(--ink); font-family: var(--hei); user-select: none; -webkit-user-select: none; }
-  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  html, body { margin: 0; height: 100%; background: #000304; overflow: hidden; color: var(--ink); font-family: var(--hei); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; overscroll-behavior: none; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   .playing #view { cursor: none; }
   .layer { position: fixed; inset: 0; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .8s ease, visibility .8s; }
   .layer.on { opacity: 1; visibility: visible; } .layer.on .hit { pointer-events: auto; }
@@ -61,17 +61,59 @@
   #photo .how { flex-basis: 100%; text-align: center; font-size: clamp(14px, 1.65vh, 19px); letter-spacing: .06em; color: rgba(214, 238, 242, .86); } #saved { position: absolute; left: 0; right: 0; top: 5vh; text-align: center; font-size: 15px; letter-spacing: .06em; color: #8dfff0; text-shadow: 0 0 10px #000a10, 0 0 4px #000a10; }
   #flash { position: fixed; inset: 0; background: #dff; opacity: 0; pointer-events: none; } #flash.go { animation: flash .5s ease-out; } @keyframes flash { 8% { opacity: .55; } 100% { opacity: 0; } }
   .bare .layer:not(#loading) { opacity: 0 !important; }
+
+  /* 觸控：kb 是鍵盤滑鼠才看得到的，tc 是手指才看得到的（D029） */
+  body:not(.touch) .tc, body.touch .kb { display: none !important; } #hud .tc { transition: opacity .3s; } body:not(.playing) #hud .tc { opacity: 0; } .touch #hint span { text-wrap: balance; } #hint b { white-space: nowrap; }
+  :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }      /* 瀏海和圓角 */
+  #pauseBtn { position: absolute; right: calc(12px + var(--sr)); top: calc(10px + var(--st)); width: 48px; height: 48px; padding: 0; opacity: .72; } #pauseBtn::before, #pauseBtn::after { content: ""; position: absolute; top: 15px; width: 2px; height: 18px; background: var(--ink); box-shadow: 0 0 6px #001015; } #pauseBtn::before { left: 19px; } #pauseBtn::after { right: 19px; }
+  /* 靜默鈕：碰得到的範圍比看到的大一圈，沒按準會變成出聲，代價太大 */
+  #quietBtn { position: absolute; right: calc(28px + var(--sr)); bottom: calc(26px + var(--sb)); width: 84px; height: 84px; padding: 0; border-radius: 50%; border: 1.5px solid rgba(150, 226, 232, .5); background: radial-gradient(circle, rgba(0, 9, 14, .62) 40%, rgba(0, 9, 14, .3)); color: rgba(214, 240, 244, .86); font-size: 17px; letter-spacing: .16em; text-indent: .16em; transition: opacity .4s, border-color .15s, color .15s; } #quietBtn::after { content: ""; position: absolute; inset: -18px; border-radius: 50%; }
+  #quietBtn.held { border-color: #eaffff; color: #fff; background: radial-gradient(circle, rgba(20, 70, 78, .7), rgba(0, 9, 14, .5)); } #hud.singing #quietBtn { opacity: 0; pointer-events: none; }
+  #stick, #grip { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .25s; will-change: transform, opacity; } #stick.on, #grip.on { opacity: 1; }
+  #stick::before { content: ""; position: absolute; left: -56px; top: -56px; width: 112px; height: 112px; border-radius: 50%; border: 1.5px solid rgba(150, 226, 232, .34); background: radial-gradient(circle, transparent 50%, rgba(70, 215, 225, .10)); } #knob { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; background: rgba(214, 246, 248, .9); box-shadow: 0 0 0 7px rgba(90, 225, 225, .24), 0 0 18px 4px rgba(90, 225, 225, .4); }
+  /* 出聲：手指底下一圈，按住越久越滿，滿了就是長聲。要比手指大才看得到 */
+  #grip::before, #grip::after { content: ""; position: absolute; left: -62px; top: -62px; width: 124px; height: 124px; border-radius: 50%; border: 1.5px solid rgba(150, 226, 232, .34); } #grip::after { border: 2.5px solid var(--cold); opacity: calc(.3 + var(--h, 0) * .7); transform: scale(calc(.45 + .55 * var(--h, 0))); } #grip.full::after { border-color: #eaffff; box-shadow: 0 0 18px var(--cold); }
+  .zone { position: absolute; bottom: calc(30vh + var(--sb)); width: 50%; text-align: center; font-size: 15px; letter-spacing: .16em; text-indent: .16em; color: var(--ink); text-shadow: 0 0 10px #000a10, 0 0 4px #000a10; transition: opacity .8s; } .zone.used, #hud.singing .zone { opacity: 0; } #zoneL { left: 0; } #zoneR { right: 0; } .zone::before { content: ""; display: block; width: 54px; height: 54px; margin: 0 auto 8px; border-radius: 50%; border: 1.5px solid rgba(150, 226, 232, .6); background: radial-gradient(circle, rgba(70, 215, 225, .24), transparent 72%); }
+  .touch #hud .depth { left: calc(18px + var(--sl)); top: calc(16px + var(--st)); bottom: auto; font-size: 24px; } .touch #hud .to { left: calc(18px + var(--sl)); top: calc(48px + var(--st)); bottom: auto; }      /* 左下角是拇指的位置 */
+  .touch .menu button { padding: 12px 26px; margin: 0 auto; } .touch .menu input, .touch #photo .bar input, .touch #title .tune input { height: 34px; } .touch #photo .bar button { padding: 11px 8px; } .touch #end .again { min-width: 48px; padding-top: 11px; padding-bottom: 11px; }
+  #title .turn { position: absolute; left: 0; right: 0; text-align: center; color: #ffd59c; letter-spacing: .16em; font-size: 14px; display: none; } #lost { background: #000304; display: grid; place-items: center; z-index: 8; }
+
+  /* 矮的畫面（手機橫拿） */
+  @media (max-height: 520px) {
+    #hint { bottom: 5vh; font-size: 17px; } #hint span { padding: .55em 2.6em; max-width: 54vw; line-height: 1.5; } #hud.singing #hint span { max-width: 84vw; } #duet { bottom: calc(5vh + 46px); } #duet div { height: 24px; } #duet .his { margin-bottom: 2px; } #chapter { top: 20vh; font-size: 30px; } #chapter small { font-size: 13px; margin-bottom: 6px; }
+    .menu { display: grid; grid-template-columns: minmax(0, 430px) auto; column-gap: 6vw; align-items: center; } .menu h2 { grid-column: 1; font-size: 32px; margin: 0; } .menu p { grid-column: 1; grid-row: 2 / 7; margin: 6px 0 0; font-size: 13px; line-height: 1.95; } .menu button, .menu label { grid-column: 2; margin: 0; font-size: 16px; }
+    #photo .bar { padding: 30px calc(16px + var(--sr)) calc(8px + var(--sb)) calc(16px + var(--sl)); gap: 2px 24px; font-size: 14px; } #photo .how { font-size: 13px; } #photo .bar input { width: 170px; }
+    #title .tune { bottom: 2vh; right: calc(14px + var(--sr)); padding: 8px 12px; } #title .tune svg { width: 130px; height: 51px; } #title .tune input { width: 160px; margin: 0 auto; } #title .was { left: 8.4vw; top: calc(31vh + 34px); bottom: auto; font-size: 13px; }
+    /* 成績分兩欄：左邊數字和按鈕，右邊這一趟的圖 */
+    #end { background: linear-gradient(90deg, rgba(0, 6, 10, .95) 40%, rgba(0, 6, 10, .68) 58%, transparent 74%); } #end .box { left: calc(4vw + var(--sl)); bottom: calc(4vh + var(--sb)); width: 64vw; display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 26px; align-items: center; } #end h2 { grid-column: 1 / 4; font-size: 30px; margin: 0; } #end .word { grid-column: 1 / 4; font-size: 14px; margin: 0 0 8px; }
+    #end dl, #end dl:last-of-type { grid-column: 1 / 3; grid-row: 3 / 5; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; margin: 0; } #end dt { margin-bottom: 1px; letter-spacing: .14em; } #end dd { font-size: 21px; } #way { grid-column: 3; grid-row: 3; width: auto; } #life { grid-column: 3; grid-row: 4; } #end #best { grid-column: 3; grid-row: 5; font-size: 13px; line-height: 1.6; } #end .again { grid-row: 5; margin: 4px 0 0; font-size: 16px; letter-spacing: .2em; white-space: nowrap; } #end .again + .again { margin-left: 0; }
+  }
+  /* 窄的畫面（手機直拿） */
+  @media (max-width: 600px) and (orientation: portrait) {
+    .touch #hint { top: calc(92px + var(--st)); bottom: auto; } #hint { font-size: 18px; } #hint span { padding: .7em 1.6em; max-width: 96vw; } .touch #duet { bottom: 21vh; } #chapter { top: 26vh; font-size: 34px; } .zone { bottom: calc(20vh + var(--sb)); font-size: 14px; }
+    #title .name { top: calc(8vh + 18vw + 18px); } #title .say { bottom: calc(30vh + var(--sb)); } #title .keys { bottom: calc(26vh + var(--sb)); } #title .tune { left: 0; right: 0; bottom: calc(5vh + var(--sb)); } #title .was { left: 0; right: 0; text-align: center; bottom: calc(1.6vh + var(--sb)); } .nofull #title .turn { display: block; bottom: calc(22vh + var(--sb)); }
+    .menu { padding: 0 6vw; } .menu h2 { font-size: 36px; margin-bottom: 14px; } .menu p { font-size: 14px; line-height: 1.9; margin-top: 16px; }
+    #photo .bar { gap: 4px 22px; padding-bottom: calc(16px + var(--sb)); } #photo .bar label { flex-basis: 100%; justify-content: center; } #photo .bar input { width: 56vw; } #saved { padding: 0 6vw; font-size: 13px; line-height: 1.7; }
+    #end { background: linear-gradient(0deg, rgba(0, 6, 10, .95) 46%, rgba(0, 6, 10, .8) 60%, transparent 76%); } #end .box { left: 6vw; right: 6vw; bottom: calc(3vh + var(--sb)); } #end h2 { font-size: 10.4vw; white-space: nowrap; } #end .word { margin-bottom: 14px; } #end dl { gap: 0; justify-content: space-between; } #end dt { letter-spacing: .14em; } #way { width: 100%; } #end .again { margin-top: 12px; }
+  }
+  /* 手機上的圖只有一半大，字和點要放大才看得到 */
+  @media (max-height: 520px), (max-width: 600px) and (orientation: portrait) {
+    #way text { font-size: 21px; letter-spacing: 0; } #way .s, #way .l { stroke: var(--warm); stroke-width: 3; } #way .key { margin: 6px 0 10px; gap: 2px 6px; } #way .key i { margin-left: 6px; } #life { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px 20px; margin: 0 0 8px; } #life span { white-space: nowrap; }
+  }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="hud" class="layer"><div class="side" id="left"></div><div class="side" id="rightG"></div><div class="depth"><small>深</small><span id="depth">240</span><i>公尺</i></div><div class="to">離底還有 <span id="left2">0</span></div><div id="chapter"></div><div id="aim"></div><div id="duet"></div><div id="hint"></div></div>
-<div id="title" class="layer"><h1 class="name">尋鯨<small>Following the Whale</small></h1><div class="say">按一下，出聲</div><div class="keys">跟著一頭鯨，潛到海的最底</div><div class="was" id="was"></div>
+<div id="hud" class="layer"><div class="side" id="left"></div><div class="side" id="rightG"></div><div class="depth"><small>深</small><span id="depth">240</span><i>公尺</i></div><div class="to">離底還有 <span id="left2">0</span></div><div id="chapter"></div><div id="aim"></div><div id="duet"></div><div id="hint"></div>
+  <div class="tc"><div class="zone" id="zoneL">按住滑　轉方向</div><div class="zone" id="zoneR">點一下　出聲</div><div id="stick"><div id="knob"></div></div><div id="grip"></div><button class="hit" id="pauseBtn" aria-label="暫停"></button><button class="hit" id="quietBtn">靜默</button></div></div>
+<div id="title" class="layer"><h1 class="name">尋鯨<small>Following the Whale</small></h1><div class="say">按一下，出聲</div><div class="keys">跟著一頭鯨，潛到海的最底</div><div class="was" id="was"></div><div class="turn">把手機橫過來，看得更遠</div>
 <label class="tune hit" id="tune"><svg viewBox="0 0 190 74"><path id="tuneWhale" d="M8 41C14 27 40 17 74 17C104 17 126 25 146 32C156 35 163 33 168 28C171 22 172 15 177 10C179 16 179 22 177 27C181 28 186 31 188 36C181 38 174 37 168 36C156 43 138 46 122 48C118 56 110 64 100 68C101 61 102 55 103 50C84 53 62 55 44 54C24 53 11 49 8 41Z"/></svg><input class="hit" id="bright0" type="range" min="0.6" max="2.4" step="0.05" value="1" aria-label="亮度">拉到剛好看得見這頭鯨</label></div>
 <div id="pause" class="layer"><div class="menu"><h2>停一下</h2><button class="hit" id="resume">繼續</button><button class="hit" id="shoot">拍照</button><button class="hit" id="mute">聲音：開</button><button class="hit" id="restart">換一張圖重來</button><label>亮度<input class="hit" id="bright" type="range" min="0.6" max="2.4" step="0.05" value="1"></label>
-  <p>跟著鯨，潛到海的最底。暖光就是電，用完會被帶回上次唱歌的地方<br><b>滑鼠</b>／<b>W A S D</b>　轉方向<br><b>左鍵</b>／<b>空白鍵</b>　點一下看得到附近，按住再放開看得更遠。會花電，也會被聽見<br><b>右鍵</b>／<b>Shift</b>　按住，關燈躲起來，誰都聽不到你<br>綠色小光團　撿了補電<br>不會亮的黑塊是影　聽到聲音，就去你剛才出聲的地方。離開那裡就沒事<br><b>C</b>　拍照　<b>M</b>　聲音　<b>H</b>　藏起畫面上的字</p></div></div>
+  <p class="tc"><b>左半邊</b>　按住滑，轉方向<br><b>右半邊</b>　點一下看附近，按住再放開看得更遠<br>出聲會花電（那團暖光），也會被聽見<br><b>靜默</b>　按住關燈，誰都聽不到你<br>綠色小光團　撿了補電<br>不會亮的黑塊是影　離開剛才出聲的地方就沒事</p>
+  <p class="kb">跟著鯨，潛到海的最底。暖光就是電，用完會被帶回上次唱歌的地方<br><b>滑鼠</b>／<b>W A S D</b>　轉方向<br><b>左鍵</b>／<b>空白鍵</b>　點一下看得到附近，按住再放開看得更遠。會花電，也會被聽見<br><b>右鍵</b>／<b>Shift</b>　按住，關燈躲起來，誰都聽不到你<br>綠色小光團　撿了補電<br>不會亮的黑塊是影　聽到聲音，就去你剛才出聲的地方。離開那裡就沒事<br><b>C</b>　拍照　<b>M</b>　聲音　<b>H</b>　藏起畫面上的字</p></div></div>
 <div id="end" class="layer"><div class="box"><h2>牠們都聽見了</h2><p class="word" id="word"></p><dl id="stats"></dl><div id="way"></div><div id="life"></div><p id="best"></p><button class="again hit" id="again">再潛一次</button><button class="again hit" id="shootEnd">拍照</button></div></div>
-<div id="photo" class="layer"><div id="flash"></div><div id="saved"></div><div class="bar hit"><div class="how"><b>點一下</b>放一圈聲波　<b>拖曳</b>轉鏡頭　<b>滾輪</b>遠近　<b>W A S D</b>移動　<b>Q E</b>上下</div><label>聲波走到哪<input class="hit" id="wave" type="range" min="0.2" max="95" step="0.2" value="0.2" disabled></label><button class="hit" id="dark">全部暗掉</button><button class="hit" id="save">存成圖</button><button class="hit" id="leave">回去</button></div></div>
+<div id="photo" class="layer"><div id="flash"></div><div id="saved"></div><div class="bar hit"><div class="how kb"><b>點一下</b>放一圈聲波　<b>拖曳</b>轉鏡頭　<b>滾輪</b>遠近　<b>W A S D</b>移動　<b>Q E</b>上下</div><div class="how tc"><b>點一下</b>放聲波　<b>滑</b>轉鏡頭　<b>兩指</b>縮放、移動</div><label>聲波走到哪<input class="hit" id="wave" type="range" min="0.2" max="95" step="0.2" value="0.2" disabled></label><button class="hit" id="dark">全部暗掉</button><button class="hit" id="save">存成圖</button><button class="hit" id="leave">回去</button></div></div>
+<div id="lost" class="layer"><div class="menu"><h2>燈熄了</h2><button class="hit" id="reload">重新載入</button><p>切到別的 App 太久，系統把畫面收走了</p></div></div>
 <div id="loading" class="layer on"><div class="line"><div id="bar"></div></div><div id="loadText">正在下潛</div></div>
 <script src="lib/three.min.js"></script>
 <script src="src/core.js"></script>

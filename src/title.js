@@ -26,7 +26,7 @@ G.buildName = () => {
 };
 /* 擺在標題鏡頭的左上角：不管視窗多寬，離左邊和上面都一樣遠。鏡頭開走之後字留在原地 */
 const F = new V3(), Rt = new V3(), Up = new V3();
-G.placeName = (from, to, fov, aspect) => { const D = 11, h = Math.tan(fov * Math.PI / 360) * D, size = Math.min(h * .40, h * aspect * .36); F.subVectors(to, from).normalize(); Rt.crossVectors(F, new V3(0, 1, 0)).normalize(); Up.crossVectors(Rt, F); at.O.value.copy(from).addScaledVector(F, D).addScaledVector(Rt, -h * aspect * .84).addScaledVector(Up, h * .84 - size); at.X.value.copy(Rt).multiplyScalar(size); at.Y.value.copy(Up).multiplyScalar(size); };
+G.placeName = (from, to, fov, aspect) => { const D = 11, h = Math.tan(fov * Math.PI / 360) * D / G.cam.zoom, size = Math.min(h * .40, h * aspect * .36); F.subVectors(to, from).normalize(); Rt.crossVectors(F, new V3(0, 1, 0)).normalize(); Up.crossVectors(Rt, F); at.O.value.copy(from).addScaledVector(F, D).addScaledVector(Rt, -h * aspect * .84).addScaledVector(Up, h * .84 - size); at.X.value.copy(Rt).multiplyScalar(size); at.Y.value.copy(Up).multiplyScalar(size); };
 /* since：-1 是還沒出聲；散光之後就不用畫了 */
 G.updateName = since => { at.since.value = since; for (const m of G.parts.name) m.userData.off = since > 6; };
 
