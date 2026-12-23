@@ -16,7 +16,7 @@ const S1 = [1], S2 = [0, 1], S3 = [1, 0, 0];
 const STAGE = [
   { name: '微光', len: 200, hw: 13, bend: .5, wisp: .10, rock: .03, shade: 0, jelly: .11, fish: .012, weed: .3, see: 30, sky: 1, calm: true, songs: [S1] },
   { name: '峽谷', len: 300, hw: 8.5, bend: 1, wisp: .11, rock: .14, shade: 0, jelly: .055, fish: .016, weed: .3, see: 0, pass: .72, songs: [S2] },      // pass：遠遠看到一隻影經過
-  { name: '鯨落', len: 260, hw: 14, bend: .7, wisp: .10, rock: .14, shade: 1, jelly: .03, fish: .012, weed: .4, see: 10, bones: 28, songs: [S3] },       // bones：進來幾公尺開始是鯨骨
+  { name: '鯨落', len: 260, hw: 14, bend: .7, wisp: .10, rock: .18, shade: 1, jelly: .03, fish: .012, weed: .4, see: 10, bones: 28, songs: [S3] },       // bones：進來幾公尺開始是鯨骨
   { name: '影的地盤', len: 200, hw: 8.5, bend: 1, wisp: .05, rock: .14, shade: 3, jelly: 0, fish: 0, weed: 0, see: 0, solo: true, songs: [S2] },
   { name: '海溝底', len: 260, hw: 10, bend: .9, wisp: .10, rock: .08, shade: 0, jelly: .02, fish: .008, weed: .15, see: 12, vent: 16, calm: true, wide: 34, songs: [S1, S2, S3] },      // vent：隔幾公尺一座熱泉
 ];
@@ -72,12 +72,12 @@ function make(seed, o = {}) {
   }
   /* ---------- 岩柱：一根線段加一圈一圈的半徑。直的、斜的、橫跨兩壁的都是同一種東西 ---------- */
   /* 潛水艇高度的岩壁真正在哪 */
-  const wallAt = (z, s) => { let u = 0; while (u < 48 && height(cx(z) + s * u, z) - fy(z) < 4.5) u += .25; return u; };
+  const wallAt = (z, s, h = 4.5) => { let u = 0; while (u < 48 && height(cx(z) + s * u, z) - fy(z) < h) u += .25; return u; };
   const W3 = (u, h, z) => [cx(z) + u, fy(z) + h, z];
   function rocks() {
     skeleton(); vents();
     for (const g of seg) for (let s = g.a + 14; g.rock && s < g.b - 6; s += 1 / g.rock) {
-      const z = s + r() * 5; if (map.bows.length && z > map.bones.z0 - 5 && z < map.bones.z1 + 5) continue; const kind = r(), w = hw(z), R = 1.35 + r() * 1.35; let A, B, prof = [];
+      const z = s + r() * 5; if (map.bows.length && z > map.bones.z0 - 24 && z < map.bones.z1 + 5) continue; const kind = r(), w = hw(z), R = 1.35 + r() * 1.35; let A, B, prof = [];
       if (kind < .74) {                                   // 柱子：從谷底長到比潛水艇能去的還高
         const lean = kind < .46 ? .25 : 1, du = (r() - .5) * 9 * lean, dz = (r() - .5) * 6 * lean; let u = (r() * 2 - 1) * (w - R);
         // 岩柱和岩壁之間要嘛過得去，要嘛靠死在牆上：窄縫會把船夾住（D018）
@@ -85,8 +85,9 @@ function make(seed, o = {}) {
         A = W3(u, -2.5, z - dz / 2); B = W3(u + du, 14 + r() * 7, z + dz / 2);
         for (let i = 0; i <= RING; i++) { const t = i / RING; prof.push(R * (.86 + .34 * r() + .95 * Math.exp(-t * 9)) * mix(1, .72, t)); }
       } else {                                            // 橫的：架在兩壁之間，低的躺在谷底、從上面過，高的從下面過
-        const high = r() < .5, h = high ? 7.4 + r() * 1.8 : .2 + r() * 1.3, dh = (r() - .5) * (high ? 2.4 : 1.2), dz = (r() - .5) * 9; A = W3(-w - 3, h - dh, z - dz / 2); B = W3(w + 3, h + dh, z + dz / 2);
-        for (let i = 0; i <= RING; i++) { const t = i / RING * 2 - 1; prof.push(R * (high ? .62 : .95) * (.84 + .36 * r() + 1.1 * abs(t) ** 5)); }
+        const high = r() < .5, h = high ? 7.4 + r() * 1.8 : .2 + r() * 1.3, dh = (r() - .5) * (high ? 2.4 : 1.2), dz = (r() - .5) * 9; A = W3(-max(w, wallAt(z - dz / 2, -1, h + 2.5)) - 2.5, h - dh, z - dz / 2); B = W3(max(w, wallAt(z + dz / 2, 1, h + 2.5)) + 2.5, h + dh, z + dz / 2);      // 兩頭一定要插進岩壁裡
+         
+        for (let i = 0; i <= RING; i++) { const t = i / RING * 2 - 1; prof.push(R * (high ? .62 : .95) * (.84 + .36 * r() + 1.7 * abs(t) ** 3.4)); }
       }
       const q = { a: A, b: B, prof, z, beam: kind >= .74, seed: r() * 99 }; if (!map.rocks.some(o => pinch(o, q))) map.rocks.push(q);
     }
@@ -104,13 +105,16 @@ function make(seed, o = {}) {
       bow('rib', run(9, t => { const a = t * cut * 1.72; return W3(s * (wide * sin(a) + .3), 15.2 - (1 - Math.cos(a)) * 12.9 * mix(1, big, .3), z + 3.2 * t * t * cut + lean * t); }), run(9, t => mix(.60, .36, t) * (.9 + .2 * sin(t * 7 + i))));
     }
     const q = rib + N * D; bow('skull', run(8, t => W3(0, 16.4 - .9 * t, q - 2 + 21 * t)), run(8, t => mix(2.9, .7, t ** .8) * (t < .1 ? .7 : 1)));                                                         // 上顎：越往前越尖
-    for (const s of [-1, 1]) bow('jaw', run(9, t => W3(s * (7.4 * sin(.55 + t * 2.1)), 9.5 * (1 - t) ** 3 + .5, q - 1 + 21 * t)), run(9, t => mix(.95, .5, t)));
-    for (let z = z0 + 10; z < z1; z += 14) map.lights.push({ x: cx(z), y: fy(z) + 8, z, c: [.05, .36, .27], k: .018 });
+    for (const s of [-1, 1]) bow('jaw', run(9, t => W3(s * (7.4 * sin(.55 + t * 2.1)), 9.5 * (1 - t) ** 3 + .5, q - 1 + 21 * t)), run(9, t => mix(.42, .95, smooth(0, .22, t)) * mix(1, .42, t)));
+    for (let z = z0 + 10, i = 0; z < z1; z += 14, i++) map.lights.push({ x: cx(z), y: fy(z) + 9.5, z, c: i % 2 ? [.055, .075, .26] : [.018, .20, .19], k: .024 });      // 青、藍紫輪流，裡面才有層次
   }
   /* ---------- 熱泉：貼著岩壁長的矮煙囪，頂上冒暗紅的光 ---------- */
   function vents() {
-    const g = stages.find(q => q.vent); if (!g) return; let s = r() < .5 ? -1 : 1; for (let z = g.a + 12; z < g.b - 6; z += g.vent) { const Z = z + (r() - .5) * 4, h = 2.6 + r() * 2.8, u = s * (wallAt(Z, s) + .2), A = W3(u, -2, Z), B = W3(u - s * .5, h, Z + (r() - .5)), R = 1.15 + r() * .5;
-      map.rocks.push({ a: A, b: B, prof: Array.from({ length: RING + 1 }, (_, i) => R * mix(1.7, .62, (i / RING) ** .7) * (.92 + .16 * r())), z: Z, beam: false, seed: r() * 99 }); map.vents.push({ x: B[0], y: B[1] + .5, z: B[2] }); map.lights.push({ x: B[0] - s * .8, y: B[1] + 1.6, z: B[2], c: [.34, .026, .020], k: .11 }); s = -s; }
+    const g = stages.find(q => q.vent); if (!g) return; let s = r() < .5 ? -1 : 1; for (let z = g.a + 12; z < g.b - 6; z += g.vent) { const Z = z + (r() - .5) * 4;
+      // 一座大的，旁邊兩座小的，從牆腳斜斜靠著岩壁長上去：露在前面看得到，後面又沒有縫會夾住船
+      for (let i = 0; i < 3; i++) { const zz = Z + (i ? (i > 1 ? 1 : -1) * (1.7 + r() * .9) : 0), h = i ? 1.8 + r() * 2 : 4.4 + r() * 2.6, A = W3(s * (wallAt(zz, s, .9) - (i ? .5 : 1.1)), -1.6, zz), B = W3(s * (wallAt(zz, s, h) - (i ? .7 : 1.3)), h, zz + (r() - .5) * .8), R = i ? .55 + r() * .3 : 1.05 + r() * .4;
+        map.rocks.push({ a: A, b: B, prof: Array.from({ length: RING + 1 }, (_, k) => R * mix(1.75, .62, (k / RING) ** .6) * (.86 + .28 * r())), z: zz, beam: false, seed: r() * 99 }); map.vents.push({ x: B[0], y: B[1] + .35, z: B[2], s: i ? .5 : 1 }); if (!i) map.lights.push({ x: B[0] - s * .9, y: B[1] + 1.2, z: B[2], c: [.46, .034, .022], k: .10 }); }
+      s = -s; }
   }
   const NONE = [], near = z => map.near[floor((z - z0) / 8)] || NONE;
   const rad = (q, t) => { const k = clamp(t) * RING, i = min(RING - 1, floor(k)); return q.prof[i] + (q.prof[i + 1] - q.prof[i]) * (k - i); };

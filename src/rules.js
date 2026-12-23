@@ -126,7 +126,7 @@ function summon(w, dt) {
 }
 
 /* ---------- 鯨：在前面上方慢慢游，隔一陣子唱一聲 ---------- */
-function whaleAt(w) { const h = w.whale, m = w.map; h.z = h.s; h.x = m.cx(h.s) * .6 + m.cx(h.s + 14) * .4 + 6 * sin(h.s / 15 + 1) + h.ox; h.y = m.fy(h.s) + K.W_UP + 1.4 * sin(h.s / 13) + h.oy; }      // s：游到路線的哪裡
+function whaleAt(w) { const h = w.whale, m = w.map; h.z = h.s; h.x = m.cx(h.s) * .6 + m.cx(h.s + 14) * .4 + 9 * sin(h.s / 10.5 + 1) + h.ox; h.y = m.fy(h.s) + K.W_UP + 1.4 * sin(h.s / 13) + h.oy; }      // s：游到路線的哪裡
 /* 第 i 段的深潭中間：船停在哪、鯨在哪等 */
 const stage = (m, i) => { const z = m.stages[i].end + 8, a = Math.atan(m.bendAt(z)); return { i, x: m.cx(z), y: m.fy(z) + 7, z, yaw: a, fx: sin(a), fz: cos(a) }; };
 const lerpAngle = (a, b, t) => a + atan2(sin(b - a), cos(b - a)) * t;
@@ -190,7 +190,7 @@ function release(w) {
 /* 唱對的那一幕：牠身上一圈一圈的光散出去，電回來一大截 */
 function chorus(w, dt) {
   const d = w.duet, a = d.wt; d.wt += dt; w.joy = min(1, w.joy + dt / 2.5); if (a < 3.6) w.energy = min(100, w.energy + K.CHORUS * dt / 3.6);
-  for (const t of [.05, 1.7, 3.6, 5.8, 8.2, 10.8, 13.2]) if (a <= t && d.wt > t) { const h = w.whale; w.pulses.push({ x: h.x, y: h.y, z: h.z, t: w.time, range: 95, loud: 0, power: 1.1, long: true, told: [] }); say(w, 'wave'); }
+  for (const t of [.05, 1.7, 3.6, 5.8, 8.2, 10.8, 13.2]) if (a <= t && d.wt > t) { const h = d.songs.length > 1 ? w : w.whale; w.pulses.push({ x: h.x, y: h.y, z: h.z, t: w.time, range: 95, loud: 0, power: 1.1, long: true, told: [] }); say(w, 'wave'); }
 }
 const hang = w => { const h = w.whale, q = pose(w); h.x = q.x; h.y = q.y; h.z = q.z; h.yaw = q.yaw; h.roll = q.roll; h.pitch = damp(h.pitch, 0, 1, 1 / 60); };
 
