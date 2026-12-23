@@ -1,7 +1,7 @@
-// 規則測試（M1～M16）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 10 秒
+// 規則測試（M1～M18）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 10 秒
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
 'use strict';
-const path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js');
+const path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js'), Guide = require(S + '/guide.js');
 const K = Rules.K, only = process.argv.slice(2).map(s => s.toUpperCase()); let bad = 0, ran = 0;
 function test(id, name, fn) {
   if (only.length && !only.includes(id)) return; ran++; const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(1) + 's';
@@ -102,6 +102,21 @@ function passable(m) {
 test('M16', '同號碼一模一樣，不同號碼真的不同，每張都有路可以走', () => {
   const sig = m => m.rocks.map(q => q.a[0].toFixed(3)).join() + m.wisps.map(q => q.x.toFixed(3)).join() + m.cx(200).toFixed(4), a = Canyon.make(7, { res: .5 }); ok(sig(a) === sig(map(7)), '同一個號碼擺出兩種'); const set = new Set(); for (let i = 1; i <= 30; i++) { const m = map(i); set.add(sig(m)); const z = passable(m); ok(!z, `圖 ${i} 在 z ${z} 被堵死`); ok(m.rocks.length > 12 && m.wisps.length > 20 && m.shades.length === 1, `圖 ${i} 岩柱 ${m.rocks.length}、光絮 ${m.wisps.length}`); for (const q of m.wisps) ok(!m.hit(q.x, q.y, q.z, 1), `圖 ${i} 有光絮埋在岩石裡`); }
   ok(set.size === 30, `30 張只有 ${set.size} 種`); const xs = Array.from({ length: 30 }, (_, i) => map(i + 1).cx(200)); return `z 200 的中線散在 ${Math.min(...xs).toFixed(0)}～${Math.max(...xs).toFixed(0)} 公尺`;
+});
+
+/* 照 inp 走，把教學說過的話依序記下來 */
+const listen = (w, sec, inp, g = Guide.create()) => { const said = []; for (let i = 0; i < sec / K.STEP; i++) { const t = i * K.STEP; Rules.tick(w, typeof inp === 'function' ? inp(w, t, g) : inp, K.STEP); for (const e of w.events) Guide.tell(g, e.name, e); w.events.length = 0; const h = Guide.update(g, w, K.STEP); if (h && (!said.length || said[said.length - 1].key !== h.key)) said.push({ key: h.key, text: h.text, t }); } return { said, keys: said.map(q => q.key), g }; };
+test('M17', '教學：一次教一件，做到了才換；不做就一直等', () => {
+  const start = () => { const w = make({ wisps: Array.from({ length: 16 }, (_, i) => ({ x: 0, y: 6, z: 70 + i * 8 })) }, { z: 10 }); return w; }, idle = listen(start(), 28, {}); ok(idle.keys.join() === 'goal,steer,short', `什麼都不做，說了 ${idle.keys}`); ok(idle.g.show && idle.g.show.key === 'short', '還沒出聲，那句話就不見了');
+  // 照著做的人：看到哪句就做哪件
+  const good = listen(start(), 75, (w, t, g) => { const k = g.show && !g.show.done && g.t > .6 ? g.show.key : ''; w.energy = 100; return { turn: k === 'steer' ? .6 * Math.sign(Math.sin(t * 14)) : 0, sing: k === 'short' ? g.t % 1.5 < .7 && g.t % 1.5 > .62 : k === 'long' ? g.t < 1.5 : false, quiet: k === 'quiet' }; }); const want = ['goal', 'steer', 'short', 'cost', 'wisp', 'long', 'quiet']; ok(want.every((k, i) => good.keys.filter(q => want.includes(q))[i] === k), `順序是 ${good.keys}`); const gone = good.g.i; ok(gone >= 7, `做完還停在第 ${gone} 課`);
+  const kb = Guide.create(); kb.kb = true; const k = listen(start(), 20, {}, kb).said.map(q => q.text).join(); ok(k.includes('空白鍵') && k.includes('W A S D') && !k.includes('左鍵'), '用鍵盤的人聽到滑鼠的說明'); return `照著做 ${good.said[good.said.length - 1].t.toFixed(0)} 秒教完`;
+});
+test('M18', '發生事情會說為什麼：撞到、影聽到、撲空、碰到、太吵、沒電、被托回', () => {
+  const hit = listen(make({ rocks: [[0, 112, 2]] }), 4, {}); ok(hit.keys.includes('hit'), `撞到只說了 ${hit.keys}`); const s = lure(9, true).log.map(e => e.name); ok(s.includes('heard') && s.includes('giveup'), '影聽到或撲空沒有通知');
+  const g = Guide.create(), w = make(); for (const n of ['heard', 'giveup', 'touch', 'summon']) { const f = Guide.create(); Guide.tell(f, n, {}); const h = Guide.update(f, w, .01); ok(h && h.key === n, `${n} 沒有說`); } Guide.tell(g, 'heard', { engine: true }); ok(Guide.update(g, w, .01).text.includes('引擎'), '被聽到引擎時，沒說是引擎');
+  const loud = listen(make({}, { z: 200 }), 14, tapAt(1.5, .06)); ok(loud.keys.includes('loud') && loud.keys.includes('summon') && loud.keys.indexOf('loud') < loud.keys.indexOf('summon'), `狂按時說了 ${loud.keys}，招來影之前要先警告`); const e = make({}, { z: 200 }); e.energy = .5; const out = listen(e, 13, {}); ok(['empty', 'carry', 'rescued'].every(q => out.keys.includes(q)), `沒電時說了 ${out.keys}`);
+  const again = Guide.create(); let n = 0; for (let i = 0; i < 20; i++) { Guide.tell(again, 'hit'); for (let j = 0; j < 500; j++) { const h = Guide.update(again, w, .01); if (j === 0 && h && h.key === 'hit') n++; } } ok(n === Guide.SAY.hit.times, `撞 20 次說了 ${n} 次`);
 });
 
 console.log(bad ? `\n規則：${ran} 條，${bad} 條沒過` : `\n規則：${ran} 條全部通過`); process.exit(bad ? 1 : 0);

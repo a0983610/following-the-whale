@@ -1,6 +1,6 @@
 // e2e 測試：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠。跑法：node tests/e2e.cjs [E3 E9 …]，全部約 25 秒
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
-// 四頁同時跑；速度不在這裡量（那是 perf.cjs，要單獨跑）
+// 五頁同時跑；速度不在這裡量（那是 perf.cjs，要單獨跑）
 'use strict';
 const path = require('path'), HTML = 'file:///' + (process.env.GAME || path.join(__dirname, '../index.html')).replace(/\\/g, '/') + '?map=7&scale=.6', only = process.argv.slice(2).map(s => s.toUpperCase());      // 固定同一張圖、鎖住解析度，才能重現
 /* Playwright 不另外裝，用這台電腦上已經有的（D010） */
@@ -16,7 +16,7 @@ async function test(id, name, fn) {
 const ok = (c, m) => { if (!c) { const e = new Error(m); e.expected = true; throw e; } }, until = (p, fn, arg, ms) => p.waitForFunction(fn, arg, { timeout: ms || 8000 });
 async function open(b, tag) {
   const p = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage(); p.on('pageerror', e => problems.push(`${tag} 錯誤：${e.message}`)); p.on('console', m => { if (m.type() === 'error' || (m.type() === 'warning' && /THREE|WebGL|shader/i.test(m.text()))) problems.push(`${tag} 主控台：${m.text().slice(0, 300)}`); }); p.on('request', r => { if (!/^(file|data|blob):/.test(r.url())) problems.push(`${tag} 對外連線：${r.url()}`); });
-  await p.goto(HTML); await until(p, () => window.ready, null, 60000); await p.evaluate(() => { __game.keepOnBlur = true; }); return p;
+  await p.goto(HTML); await until(p, () => window.ready, null, 60000); await p.evaluate(teach => { __game.keepOnBlur = true; if (!teach) __game.hush(); }, tag === '教學頁'); return p;      // 教學會讓暖光一脹一縮，量亮度的頁先關掉
 }
 /* 讓遊戲時間（不是牆上的時間）走 sec 秒 */
 const play = async (p, sec) => { const t = await p.evaluate(() => __game.world.time); await until(p, t => __game.world.time >= t, t + sec, 20000); };
@@ -44,7 +44,7 @@ async function actions(p) {
   });
   await test('E6', '靜默：暖光消失、放開回來；過一下看得到身邊的輪廓', async () => {
     const warm = () => p.evaluate(() => { const q = __game.read(.42, .2, .16, .22); return q.r; }), menu = await p.evaluate(() => { let n = 0; addEventListener('contextmenu', e => { n += e.defaultPrevented ? 0 : 1; }); window.__menu = () => n; }), out = [];
-    for (const [n, down, up] of [['右鍵', () => p.mouse.down({ button: 'right' }), () => p.mouse.up({ button: 'right' })], ['Shift', () => p.keyboard.down('Shift'), () => p.keyboard.up('Shift')]]) { await p.evaluate(() => { __game.jump({ z: 60, shade: null }); __game.manual = false; }); await play(p, .8); const a = await warm(); await down(); await play(p, 1.2); const b = await warm(); ok(await p.evaluate(() => __game.world.quiet), `${n} 沒有進入靜默`); await up(); await play(p, 1.4); const c = await warm(); ok(b < a * .5 && c > a * .75, `${n}：暖光 ${a.toFixed(0)}→${b.toFixed(0)}→${c.toFixed(0)}`); out.push(`${n} ${a.toFixed(0)}→${b.toFixed(0)}→${c.toFixed(0)}`); }
+    for (const [n, down, up] of [['右鍵', () => p.mouse.down({ button: 'right' }), () => p.mouse.up({ button: 'right' })], ['Shift', () => p.keyboard.down('Shift'), () => p.keyboard.up('Shift')]]) { await p.evaluate(() => { __game.jump({ z: 60, shade: null }); __game.world.wisps = []; __game.manual = false; }); await play(p, .8); const a = await warm(); await down(); await play(p, 1.2); const b = await warm(); ok(await p.evaluate(() => __game.world.quiet), `${n} 沒有進入靜默`); await up(); await play(p, 1.4); const c = await warm(); ok(b < a * .5 && c > a * .75, `${n}：暖光 ${a.toFixed(0)}→${b.toFixed(0)}→${c.toFixed(0)}`); out.push(`${n} ${a.toFixed(0)}→${b.toFixed(0)}→${c.toFixed(0)}`); }
     ok(await p.evaluate(() => __menu()) === 0, '右鍵跳出瀏覽器選單'); const early = await still(p, { z: 158, u: 5, quiet: .3, shade: null }, ['water', 'rock']), late = await still(p, { z: 158, u: 5, quiet: 4, shade: null }, ['water', 'rock']); ok(late > early * 1.15, `身邊的岩壁 ${early.toFixed(1)}→${late.toFixed(1)}，看不出輪廓`); return out.join('、') + `；輪廓 ${early.toFixed(1)}→${late.toFixed(1)}`;
   });
   await test('E11', '暫停和切走都停住，回來不會跳一大段', async () => {
@@ -75,6 +75,9 @@ async function pictures(p) {
     const spot = o => p.evaluate(o => { const g = __game; g.manual = true; g.jump(o); g.draw(); const m = g.map, z = 262 + 14, v = new THREE.Vector3(m.cx(z) + 3, m.fy(z) + 7, z).project(g.camera), q = g.read(v.x * .5 + .5 - .035, v.y * .5 + .5 - .05, .07, .10), r = g.read(v.x * .5 + .5 + .22, v.y * .5 + .5 - .05, .07, .10); return [q.r + q.g + q.b, r.r + r.g + r.b]; }, o), base = { z: 262, h: 6, u: -3, wave: 1.6 };
     const on = await spot(Object.assign({ shade: { dz: 14, du: 3, dh: 7 } }, base)), off = await spot(Object.assign({ shade: null }, base)); ok(on[0] < 12, `影那一塊有 ${on[0].toFixed(0)}`); ok(off[0] > on[0] * 3 + 10, `影移開後只有 ${off[0].toFixed(0)}`); ok(on[1] > 40, `旁邊沒有亮：${on[1].toFixed(0)}`); return `影 ${on[0].toFixed(0)}、移開 ${off[0].toFixed(0)}、旁邊 ${on[1].toFixed(0)}`;
   });
+  await test('E17', '影要去哪看得到：聽到聲音才有亮點，平常沒有', async () => {
+    const see = state => p.evaluate(state => { const g = __game; g.manual = true; g.jump({ z: 262, h: 6, u: -3, shade: { dz: 14, du: 3, dh: 7, state } }); for (const n in G.parts) g.hidden[n] = !['water', 'trail'].includes(n); g.draw(2); const q = g.read(); for (const k in g.hidden) delete g.hidden[k]; return q.r + q.g + q.b; }, state), idle = await see('idle'), go = await see('go'), again = await see('idle'); ok(go > idle * 1.02 && go - idle > .15, `${idle.toFixed(2)}→${go.toFixed(2)}`); ok(again < idle + (go - idle) * .3, `牠不找了亮點還在：${again.toFixed(2)}`); return `${idle.toFixed(2)}→${go.toFixed(2)}`;
+  });
   await test('E8', '畫面上的岩石就在碰撞算的位置', async () => {
     // 用畫面的深度反推每個點在哪，再問規則那裡是不是岩石表面
     const r = await p.evaluate(() => {
@@ -92,6 +95,15 @@ async function pictures(p) {
   });
 }
 
+/* ---------- 第五頁：第一次玩的人 ---------- */
+async function lessons(p) {
+  await test('E16', '教學：真的滑鼠照著做，做到才換下一句；字有墊底、看得清楚', async () => {
+    const has = (t, ms) => until(p, t => document.getElementById('hint').classList.contains('on') && document.getElementById('hint').textContent.includes(t), t, ms || 9000); await p.evaluate(() => __game.toTitle()); await p.mouse.click(640, 300);      // 不等淡入完就按，也要算數
+     await has('最底'); ok(await p.evaluate(() => +document.getElementById('left2').textContent > 300), '沒有寫離底還有多遠');
+    await has('轉方向'); await p.mouse.move(640, 360); await p.mouse.move(860, 360, { steps: 6 }); await until(p, () => document.getElementById('hint').classList.contains('done'), null, 6000); await p.mouse.move(640, 360); await has('左鍵'); await play(p, 2.5); await has('左鍵', 500);      // 不按就一直等
+    const box = await p.evaluate(() => { const s = document.querySelector('#hint span'), c = getComputedStyle(s); return { size: parseFloat(c.fontSize), bg: c.backgroundImage }; }); ok(box.size >= 20 && /gradient/.test(box.bg), `字 ${box.size}px、墊底 ${box.bg.slice(0, 20)}`); await p.mouse.down(); await play(p, .08); await p.mouse.up(); await has('暖光'); return `字 ${box.size.toFixed(0)}px`;
+  });
+}
 /* ---------- 第四頁：整趟 ---------- */
 async function journey(p) {
   await test('E10', '電用完：全黑、被鯨托起來、回到起點可以繼續玩', async () => {
@@ -105,6 +117,6 @@ async function journey(p) {
 
 (async () => {
   const b = await loadPlaywright().chromium.launch({ args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] }), t0 = Date.now();      // 真顯卡；headless 預設是軟體算圖
-  try { await Promise.all([[controls, '方向頁', 'E2 E3'], [actions, '動作頁', 'E4 E6 E11 E13 E14'], [pictures, '畫面頁', 'E5 E5B E7 E8 E15'], [journey, '整趟頁', 'E9 E10']].filter(q => !only.length || q[2].split(' ').some(id => only.includes(id))).map(async ([f, tag]) => f(await open(b, tag)))); await test('E1', '雙擊打得開，沒有錯誤、沒有對外連網', async () => { ok(!problems.length, problems.slice(0, 5).join('\n')); }); } finally { await b.close(); }
+  try { await Promise.all([[controls, '方向頁', 'E2 E3'], [actions, '動作頁', 'E4 E6 E11 E13 E14'], [pictures, '畫面頁', 'E5 E5B E7 E8 E15 E17'], [lessons, '教學頁', 'E16'], [journey, '整趟頁', 'E9 E10']].filter(q => !only.length || q[2].split(' ').some(id => only.includes(id))).map(async ([f, tag]) => f(await open(b, tag)))); await test('E1', '雙擊打得開，沒有錯誤、沒有對外連網', async () => { ok(!problems.length, problems.slice(0, 5).join('\n')); }); } finally { await b.close(); }
   const bad = results.filter(r => !r).length; console.log(`\ne2e：${results.length} 條，${bad ? bad + ' 條沒過' : '全部通過'}（${((Date.now() - t0) / 1000).toFixed(0)} 秒）`); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error('測試自己壞了：', e); process.exit(2); });

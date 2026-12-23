@@ -35,7 +35,7 @@ const K = {
 function create(map, o = {}) {
   const s = map.start, w = {
     map, time: 0, acc: 0, state: o.wait ? 'wait' : 'run', st: 0,              // state：wait 標題、run、empty 電用完、end 到底了
-    x: map.cx(s.z), y: map.fy(s.z) + s.h, z: s.z, yaw: 0, pitch: 0, turn: 0, v: 0, energy: o.energy || K.START,
+    x: map.cx(s.z), y: map.fy(s.z) + s.h, z: s.z, yaw: 0, pitch: 0, turn: 0, lift: 0, v: 0, energy: o.energy || K.START,
     quiet: false, quietT: 0, hold: -1, armed: true, gap: 0, scrape: 0, stun: 0, safe: 0, blind: 0, noise: 0, summon: 0,
     pulses: [], shades: [], wisps: [], whale: null, dread: 0, panic: 0,
     count: { short: 0, long: 0, hit: 0, touch: 0, rescue: 0, wisp: 0, summon: 0 }, events: [], home: { x: 0, y: 0, z: 0 },
@@ -80,9 +80,9 @@ function carry(w) {
 }
 
 /* ---------- 影：只知道「剛才聲音從哪來」（D013） ---------- */
-function hear(w, s, x, y, z) {
+function hear(w, s, x, y, z, engine) {
   if (s.state === 'leave' || s.state === 'gone') return;
-  if (s.state === 'idle' || s.state === 'search') { s.t = s.state === 'idle' ? 0 : K.S_WAIT * .5; s.state = 'hear'; say(w, 'heard'); }
+  if (s.state === 'idle' || s.state === 'search') { s.t = s.state === 'idle' ? 0 : K.S_WAIT * .5; s.state = 'hear'; say(w, 'heard', { engine: !!engine }); }
   s.heard = { x, y, z };
 }
 function shades(w, dt) {
@@ -91,7 +91,7 @@ function shades(w, dt) {
     if (s.state === 'gone') continue; s.t += dt; const px = s.x, pz = s.z; let d = hypot(s.x - w.x, s.y - w.y, s.z - w.z);
     if (s.state === 'leave') { s.rise = 1 - s.t / K.S_LEAVE; s.y -= 2.2 * dt; if (s.t > K.S_LEAVE) s.state = 'gone'; continue; }
     s.rise = min(1, s.rise + dt / K.S_WAIT);
-    if (w.state === 'run' && !w.quiet && w.stun <= 0 && d < K.ENGINE) hear(w, s, w.x, w.y, w.z);
+    if (w.state === 'run' && !w.quiet && w.stun <= 0 && d < K.ENGINE) hear(w, s, w.x, w.y, w.z, true);
     if (s.state === 'hear' && s.t > K.S_WAIT) { s.state = 'go'; s.t = 0; }
     if (s.state === 'go') {
       const h = s.heard, D = hypot(h.x - s.x, h.y - s.y, h.z - s.z);
@@ -127,7 +127,7 @@ function whale(w, dt) {
 const slopeYaw = (m, z) => Math.atan(m.bendAt(z));
 function drive(w, inp, dt) {
   const m = w.map, turn = clamp(inp.turn || 0, -1, 1), lift = clamp(inp.lift || 0, -1, 1), slope = Math.atan(m.dropAt(w.z)), up = w.y - m.fy(w.z);
-  w.turn = damp(w.turn, turn, K.RESPOND, dt); w.yaw = clamp(w.yaw - w.turn * K.TURN * dt, -K.MAX_YAW, K.MAX_YAW);                        // 畫面的右邊是 -X，往右轉 yaw 變小
+  w.turn = damp(w.turn, turn, K.RESPOND, dt); w.lift = lift; w.yaw = clamp(w.yaw - w.turn * K.TURN * dt, -K.MAX_YAW, K.MAX_YAW);                        // 畫面的右邊是 -X，往右轉 yaw 變小
   const top = smooth(m.CEIL, m.CEIL - 3, up), want = slope + (lift > 0 ? lift * top : lift) * K.PITCH - (1 - top) * .12; w.pitch = damp(w.pitch, want, 3.2, dt);
   const v = w.quiet ? K.SPEED_QUIET : K.SPEED; w.v += (v - w.v) * dt / (w.quiet ? K.GLIDE : K.THRUST); const s = w.v * (w.stun > 0 ? .35 : 1) * dt;
   const dx = sin(w.yaw) * cos(w.pitch), dy = sin(w.pitch), dz = cos(w.yaw) * cos(w.pitch); w.x += dx * s; w.y += dy * s; w.z += dz * s;

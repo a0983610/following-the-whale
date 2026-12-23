@@ -40,7 +40,7 @@ G.buildSub = () => {
   // 船頭燈的光柱：長度跟著規則的燈走，照不到遠的地方
   { const g = new T.CylinderGeometry(.10, .42, 1, 40, 16, true); g.translate(0, -.5, 0); g.rotateX(-P / 2); cone = G.add('cone', g, G.mat('uniform mat4 modelMatrix; in vec3 position, normal; out vec3 w, n; out float l; void main(){ vec4 p=modelMatrix*vec4(position,1.); w=p.xyz; n=normalize(mat3(modelMatrix)*normal); l=position.z; gl_Position=projectionMatrix*viewMatrix*p; }', 'in vec3 w, n; in float l; void main(){ vec3 V=normalize(eye-w); float f=pow(abs(dot(normalize(n),V)),1.8), m=texture(N,w.xy*.05+time*.004).r*.8+texture(N,w.zy*.16-time*.006).g*.5; O=vec4(lampC*f*pow(max(1.-l,0.),1.8)*.17*(.4+m)*lampK.y,1.); }', Object.assign({ side: T.DoubleSide }, G.ADD)), T.Mesh, 6); }
   // 暖光團：電力有多少，它就有多大
-  halo = G.add('halo', new T.PlaneGeometry(2, 2), G.mat('uniform vec3 C; in vec3 position; out vec2 q; void main(){ q=position.xy; vec4 v=viewMatrix*vec4(C,1.); v.xy+=position.xy*(1.2+2.6*lampK.z); v.z-=1.1; gl_Position=projectionMatrix*v; }', 'in vec2 q; void main(){ float r=dot(q,q), a=max(exp(-r*5.5)-.0041,0.); O=vec4(lampC*a*(.07+.11*lampK.z)*lampK.y,1.); }', Object.assign({}, G.ADD), { C: { value: new V3() } }), T.Mesh, 6);
+  halo = G.add('halo', new T.PlaneGeometry(2, 2), G.mat('uniform vec3 C; in vec3 position; out vec2 q; void main(){ q=position.xy; vec4 v=viewMatrix*vec4(C,1.); v.xy+=position.xy*(1.2+2.6*lampK.z)*(1.+.45*lampK.w); v.z-=1.1; gl_Position=projectionMatrix*v; }', 'in vec2 q; void main(){ float r=dot(q,q), a=max(exp(-r*5.5)-.0041,0.); O=vec4(lampC*a*(.07+.11*lampK.z)*lampK.y*(1.+.9*lampK.w),1.); }', Object.assign({}, G.ADD), { C: { value: new V3() } }), T.Mesh, 6);
 };
 const f = new V3(), up = new V3(0, 1, 0), M = new T.Matrix4(), RED = new V3(1, .20, .07), WARM = new V3(1, .64, .30);
 /* 每格：位置、傾斜、燈。off 是燈被關掉（靜默、被影碰到、沒電） */
@@ -51,7 +51,7 @@ G.updateSub = (w, t, dt) => {
   // 快沒電會一閃一閃；影靠近時暗一點
   const low = smooth(.20, .05, e), fl = 1 - low * (.35 + .35 * Math.sin(t * 9) * Math.sin(t * 5.3)) - (low > .3 && Math.sin(t * 23) > .86 ? .4 : 0), dim = 1 - .45 * w.dread;
   f.set(0, -.12, 1).normalize().applyMatrix4(M.extractRotation(sub.matrixWorld)); U.lampD.value.copy(f); U.lampP.value.copy(sub.position).addScaledVector(f, .75); U.subP.value.copy(sub.position);
-  const r = Rules.K.LAMP * mix(Rules.K.LAMP_MIN, 1, clamp((e - Rules.K.LAMP_MIN) / (1 - Rules.K.LAMP_MIN))); U.lampK.value.set(r, power * fl * dim, e, 0); U.lampC.value.copy(RED).lerp(WARM, smooth(.06, .42, e));
+  const r = Rules.K.LAMP * mix(Rules.K.LAMP_MIN, 1, clamp((e - Rules.K.LAMP_MIN) / (1 - Rules.K.LAMP_MIN))); U.lampK.value.set(r, power * fl * dim, e, G.flash); U.lampC.value.copy(RED).lerp(WARM, smooth(.06, .42, e));
   cone.position.copy(U.lampP.value); cone.quaternion.setFromUnitVectors(new V3(0, 0, 1), f); cone.scale.setScalar(r * 1.75); cone.updateMatrixWorld(); halo.material.uniforms.C.value.copy(sub.position).addScaledVector(f, .45);
 };
 })();
