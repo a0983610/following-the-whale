@@ -7,7 +7,7 @@
   if (node) module.exports = api; else root.Pilot = api;
 })(typeof window !== 'undefined' ? window : globalThis, function (Core, Rules) {
 'use strict';
-const { clamp } = Core, { K, lamp } = Rules, { abs, sign, min, max, atan2, hypot, sin } = Math;
+const { clamp } = Core, { K, lamp, dim } = Rules, { abs, sign, min, max, atan2, hypot, sin } = Math;
 const KINDS = ['會玩', '新手', '數拍子', '狂按', '不按', '靜默', '跟鯨'], MEMORY = { 會玩: 4, 新手: 2, 狂按: 4, 不按: 4, 靜默: 4, 跟鯨: 3, 數拍子: 4 };
 
 function make(kind, seed) {
@@ -19,7 +19,7 @@ function make(kind, seed) {
     kind,
     /* 每一步都叫；想事情每 0.1 秒一次 */
     drive(w, dt) {
-      if (w.state === 'duet') { const d = w.duet; inp = { turn: 0, lift: 0, sing: false, quiet: false }; if (d.phase !== 'listen') { hum = 0; return inp; } if (sung !== d.heard.length) { sung = d.heard.length; hum = 0; } hum += dt; inp.sing = hum > .6 && hum < .6 + (d.song[sung] ? K.HOLD + .3 : .09); return inp; }      // 對唱：照牠唱的唱回去
+      if (w.state === 'duet') { const d = w.duet; inp = { turn: 0, lift: 0, sing: false, quiet: false }; if (d.phase !== 'listen') { hum = sung = 0; return inp; } if (sung !== d.heard.length) { sung = d.heard.length; hum = 0; } hum += dt; inp.sing = sung < d.song.length && hum > .6 && hum < .6 + (d.song[sung] ? K.HOLD + .3 : .09); return inp; }      // 對唱：照牠唱的唱回去
       if (w.state !== 'run') { inp = { turn: 0, lift: 0, sing: false, quiet: false }; tap = 0; bait = null; return inp; }
       if (tap > 0 && (tap -= dt) <= 0) inp.sing = false;
       // 剛發出去的聲波，走到哪裡就看到哪裡
@@ -28,7 +28,7 @@ function make(kind, seed) {
     },
     /* 一片黑：只知道燈照得到（或靜默時身邊幾公尺）的岩石，加上鯨叫的時候聽出來的方向；看到到動手要 0.3 秒 */
     grope(w, want) {
-      const m = w.map, see = w.quiet ? (w.quietT > K.NIGHT_IN ? K.NIGHT : 1.2) : lamp(w); if (head === null) head = w.yaw;
+      const m = w.map, see = w.quiet ? (w.quietT > K.NIGHT_IN ? K.NIGHT : 1.2) : max(lamp(w), dim(w)); if (head === null) head = w.yaw;
       if (w.whale.sing > K.W_SING - .6 || w.whale.glow > .6) head = clamp(atan2(w.whale.x - w.x, w.whale.z - w.z), -1, 1);
       const look = (a, b) => m.ray(w.x, w.y, w.z, sin(w.yaw + a) * Math.cos(w.pitch + b), sin(w.pitch + b), Math.cos(w.yaw + a) * Math.cos(w.pitch + b), see), c = look(0, 0), l = look(.42, 0), r = look(-.42, 0), u = look(0, .42), d = look(0, -.42);
       let turn = clamp((w.yaw - head) * 1.5, -.6, .6), lift = 0; if (want !== null) turn = clamp((w.x - m.cx(w.z) - want) * .3, -.7, .7);
@@ -36,8 +36,8 @@ function make(kind, seed) {
       late.push([turn, lift]); if (late.length > 3) late.shift(); inp.turn = late[0][0]; inp.lift = late[0][1];
     },
     think(w) {
-      const m = w.map, z = w.z, off = w.x - m.cx(z), hw = m.hw(z), h = w.y - m.fy(z); let left = w.time < until ? known - z : 0, vis = max(lamp(w), w.quiet && w.quietT > K.NIGHT_IN ? K.NIGHT : 1.5, left), want = null, quiet = false;
-      let foe = null; for (const s of w.shades) { const d = hypot(s.x - w.x, s.y - w.y, s.z - w.z); if (s.state !== 'leave' && d < 48 && s.z > z - 11 && (!foe || d < foe.d)) foe = { s, d }; }
+      const m = w.map, z = w.z, off = w.x - m.cx(z), hw = m.hw(z), h = w.y - m.fy(z); let left = max(w.time < until ? known - z : 0, dim(w)), vis = max(lamp(w), w.quiet && w.quietT > K.NIGHT_IN ? K.NIGHT : 1.5, left), want = null, quiet = false;
+      let foe = null; for (const s of w.shades) { const d = hypot(s.x - w.x, s.y - w.y, s.z - w.z); if (s.state !== 'leave' && s.state !== 'pass' && d < 48 && s.z > z - 11 && (!foe || d < foe.d)) foe = { s, d }; }
       const whaleCall = w.whale.sing > K.W_SING - .15;
       if (kind === '狂按') sing(w); if (kind === '數拍子' && w.time - beat >= 4) { beat = w.time; sing(w); } if (kind === '靜默') quiet = true; if (kind === '跟鯨' && whaleCall) sing(w);
       if (kind === '會玩') {        // 誘餌：在這裡出一聲，趁牠還沒來換到另一邊，關燈等牠過去
@@ -67,11 +67,11 @@ function make(kind, seed) {
     },
   };
 }
-/* 從頭開到深潭（或電用完）。給 node 測試用 */
+/* 從頭開到結局，或電用完；o.on 是被托回去也繼續。給 node 測試用 */
 function run(kind, map, seed, o = {}) {
   const w = Rules.create(map, o), ai = make(kind, seed); const far = o.time || 900;
-  while (w.time < far && w.state === 'run') { Rules.tick(w, ai.drive(w, K.STEP), K.STEP); w.events.length = 0; }
-  return { ok: w.state === 'duet' || w.state === 'end', t: w.time, z: w.z, energy: w.energy, count: w.count, world: w };
+  while (w.time < far && w.state !== 'end' && (o.on || w.state !== 'empty')) { Rules.tick(w, ai.drive(w, K.STEP), K.STEP); w.events.length = 0; }
+  return { ok: w.state === 'end', stage: w.stage, t: w.time, z: w.z, energy: w.energy, count: w.count, world: w };
 }
 return { KINDS, make, run };
 });

@@ -49,7 +49,7 @@ G.final = () => G.pass(`uniform sampler2D t; uniform vec2 px; uniform float time
   }`, { t: { value: null }, px: { value: new T.Vector2() }, time: { value: 0 }, sharp: { value: .7 }, grain: { value: .02 } });
 
 /* ---------- 內部解析度：看每格花多久，太重就降、有餘裕就升 ---------- */
-const Q = G.quality = { scale: +(G.q.get('scale') || .7), lock: G.q.has('scale'), lo: .45, hi: .95, gpu: 0, W: 0, H: 0, w: 0, h: 0, target: 11.5 };
+const Q = G.quality = { scale: +(G.q.get('scale') || .7), lock: G.q.has('scale'), lo: .45, hi: .95, gpu: 0, W: 0, H: 0, w: 0, h: 0, target: 11.5, max: 14 };      // 超過 max 才降、低於 target 才升，中間不動：有些畫面的時間花在頂點，一直降只會變糊、省不到時間（D024）
 let onSize = null, qs = [], acc = [], gaps = [], wait = 0, cur = null;
 const inner = () => { Q.w = Math.max(320, Math.round(Q.W * Q.scale / 2) * 2); Q.h = Math.max(180, Math.round(Q.H * Q.scale / 2) * 2); onSize(Q.w, Q.h, Q.W, Q.H); };
 G.resize = () => { const d = Math.min(devicePixelRatio || 1, 2); Q.W = Math.max(2, Math.round(innerWidth * d)); Q.H = Math.max(2, Math.round(innerHeight * d)); R.setSize(Q.W, Q.H, false); inner(); };
@@ -60,7 +60,7 @@ const setScale = v => { v = Math.round(clamp(v, Q.lo, Q.hi) * 100) / 100; if (Ma
 G.govern = raw => {
   while (qs.length) { const x = qs[0]; if (!gl.getQueryParameter(x, gl.QUERY_RESULT_AVAILABLE)) break; qs.shift(); if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) acc.push(gl.getQueryParameter(x, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(x); }
   if (wait-- > 0) { acc.length = gaps.length = 0; return; }
-  if (timer) { if (acc.length < 24) return; const s = acc.sort((a, b) => a - b), ms = Q.gpu = s[s.length >> 1]; acc = []; if (!Q.lock) { const want = clamp(Q.scale * Math.sqrt(clamp(Q.target / ms, .5, 1.5)), Q.lo, Q.hi); setScale(Q.scale + (want - Q.scale) * (want < Q.scale ? .9 : .4)); } return; }
+  if (timer) { if (acc.length < 24) return; const s = acc.sort((a, b) => a - b), ms = Q.gpu = s[s.length >> 1]; acc = []; if (!Q.lock && (ms > Q.max || ms < Q.target - 1)) { const want = clamp(Q.scale * Math.sqrt(clamp(Q.target / ms, .5, 1.5)), Q.lo, Q.hi); setScale(Q.scale + (want - Q.scale) * (want < Q.scale ? .9 : .4)); } return; }
   // 沒有顯卡計時的裝置：看每幀間隔，只降不升，免得來回跳（《逐日》D018）
   gaps.push(raw * 1000); if (gaps.length < 45) return; const s = gaps.sort((a, b) => a - b), ms = s[s.length >> 1]; gaps = []; if (!Q.lock && ms > 19) setScale(Q.scale * .88);
 };

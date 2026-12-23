@@ -34,9 +34,13 @@ const VOICE = {
     if (!o.whale) return VOICE.ping(t, { long: o.long }); const f = o.long ? 116.5 : 174.6, d = o.long ? 1.7 : .55, a = o.long ? .22 : .06, c = o.long ? [.94, 1, 1, 1.01, 1, .985] : [.9, 1, 1, .97];
     for (const [r, g, lp] of [[1, .34, 900], [2, .15, 1400], [3, .055, 2200], [.5, .16, 400]]) tone(t, { f: c.map(x => x * f * r), g, a, d, pan: o.pan, wet: 1.1, lp }); },
   no(t) { tone(t, { f: [147, 156, 139, 131], g: .16, a: .15, d: .9, wet: 1.1, lp: 700 }); tone(t, { f: [294, 312, 278, 262], g: .04, a: .15, d: .8, wet: 1, lp: 1200 }); },
-  duet(t) { VOICE.answer(t, { near: .9, pan: .2 }); },
+  duet(t, o) { if (!o.solo) VOICE.answer(t, { near: .9, pan: .2 }); },
+  /* 進到新的一段：很低的一口氣；海溝底遠遠的別的鯨；結局每唱完一句，多幾頭回應 */
+  enter(t) { tone(t, { f: 58.3, f1: 49, g: .16, a: 1.4, d: 3.4, wet: 1 }); tone(t + .5, { f: 233, g: .03, a: 1, d: 3, wet: 1.3 }); }, far(t, o) { VOICE.sing(t, { near: .02, pan: o.side * .9 }); },
+  part(t, o) { tone(t, { f: 58, f1: 32, g: .4, a: .03, d: 2 }); [[-.7, 1], [.6, 1.26], [-.2, .75]].forEach(([p, r], i) => { const c = [196, 233, 262, 294, 294, 277, 262].map(x => x * r * (1 + .12 * o.n)), T0 = t + .25 + i * .6; tone(T0, { f: c, g: .15, a: .5, d: 2.6, pan: p, wet: 1.4, lp: 900 }); tone(T0, { f: c.map(x => x * .5), g: .10, a: .4, d: 2.8, pan: p, wet: 1, lp: 500 }); }); },
   /* 唱對了：兩個音疊成一個和弦，從低到高一層一層打開 */
-  yes(t) {
+  yes(t, o) {
+    if (o.solo) VOICE.answer(t, { near: .35, pan: .1 }); if (o.last) for (let i = 0; i < 8; i++) VOICE[i % 2 ? 'answer' : 'sing'](t + 1.2 + i * 1.5, { near: .2 + .5 * Math.random(), pan: Math.random() * 1.8 - .9 });
     tone(t, { f: 52, f1: 29, g: .55, a: .03, d: 2.6 }); burst(t, { type: 'lowpass', f: 240, f1: 1800, g: .10, a: 1.6, d: 3.4, wet: 1 });
     [[0, .35], [.42, 2.8]].forEach(([w, d], i) => { for (const [r, g] of [[1, .22], [2, .09], [.5, .15]]) tone(t + w, { f: [.96, 1, 1, 1].map(x => x * (i ? 233 : 349) * r), g, a: i ? .2 : .05, d, wet: 1.3, lp: 1700, pan: -.2 }); });
     [[58.3, .20], [87.3, .12], [116.5, .12], [146.8, .09], [174.6, .085], [233.1, .075], [293.7, .06], [349.2, .05], [440, .032], [587.3, .02]].forEach(([f, g], i) => { tone(t + .9 + i * .34, { f, g, a: 1.9, d: 7.5 - i * .25, wet: 1.2, pan: (i % 2 ? 1 : -1) * i * .07 }); tone(t + .9 + i * .34, { f: f * 1.004, g: g * .6, a: 2.2, d: 7, wet: 1.2, pan: (i % 2 ? -1 : 1) * i * .06 }); });
@@ -49,7 +53,7 @@ const VOICE = {
   quiet(t) { tone(t, { f: 92, f1: 30, g: .16, a: .02, d: 1.1 }); }, wake(t) { tone(t, { f: 34, f1: 82, slide: .6, g: .13, a: .1, d: .8 }); },
   empty(t) { tone(t, { f: 180, f1: 26, slide: 2.2, g: .20, a: .02, d: 2.4, wet: .5 }); },
   carry(t) { VOICE.answer(t, { near: 1, pan: 0 }); [98, 147, 196, 247].forEach((f, i) => tone(t + .8 + i * .5, { f, g: .06, a: 1.6, d: 4.5, wet: 1.2 })); },
-  end(t) { VOICE.sing(t, { near: 1, pan: -.4 }); VOICE.answer(t + 1.6, { near: .8, pan: .5 }); [98, 147, 196, 233, 294, 392].forEach((f, i) => tone(t + .6 + i * .45, { f, g: .055, a: 1.8, d: 6, wet: 1.2 })); },
+  end(t) { VOICE.sing(t, { near: .7, pan: -.4 }); [98, 147, 196, 233, 294, 392].forEach((f, i) => tone(t + .6 + i * .45, { f, g: .055, a: 1.8, d: 6, wet: 1.2 })); },
   creak(t, o) { const f = 70 + Math.random() * 90; tone(t, { f: [f, f * 1.08, f * .94, f * 1.12, f * .9], g: .035 + .04 * o.deep, a: .06, d: .5 + Math.random() * .8, pan: Math.random() * 1.6 - .8, wet: 1.2, wave: 'triangle', lp: 700 }); },
   heart(t, o) { tone(t, { f: 56, f1: 36, g: .22 * o.g, a: .012, d: .16 }); tone(t + .23, { f: 48, f1: 32, g: .15 * o.g, a: .012, d: .18 }); },
   breath(t, o) { burst(t, { f: 520, f1: 760, q: .8, g: .020 * o.g, a: .9, d: .5 }); burst(t + 1.9, { f: 620, f1: 330, q: .7, g: .026 * o.g, a: .5, d: 1.3 }); },
