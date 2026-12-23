@@ -42,8 +42,8 @@ function create(map, o = {}) {
     map, time: 0, acc: 0, state: o.wait ? 'wait' : 'run', st: 0,              // state：wait 標題、run、empty 電用完、duet 對唱、end 到底了
     x: map.cx(s.z), y: map.fy(s.z) + s.h, z: s.z, yaw: 0, pitch: 0, turn: 0, lift: 0, v: 0, energy: o.energy || K.START,
     quiet: false, quietT: 0, hold: -1, armed: true, gap: 0, scrape: 0, jam: 0, mark: { z: -9, t: 0 }, stun: 0, safe: 0, blind: 0, noise: 0, summon: 0,
-    pulses: [], shades: [], wisps: [], whale: null, dread: 0, panic: 0, duet: null, joy: 0, stage: 0, kin: 0, again: 0, passed: false, far: 5,      // stage 走到第幾段、kin 有幾頭別的鯨回應了、again 這一段被托起幾次
-    count: { short: 0, long: 0, hit: 0, touch: 0, rescue: 0, wisp: 0, summon: 0 }, events: [], home: { x: 0, y: 0, z: 0 },
+    pulses: [], shades: [], wisps: [], whale: null, dread: 0, panic: 0, duet: null, joy: 0, stage: 0, kin: 0, again: 0, passed: false, far: 5,      // stage 走到第幾段、kin 有幾頭別的鯨回應了、again 這一段被托起幾次；woke 叫醒過誰、log 在哪裡出過聲（成績用）
+    count: { short: 0, long: 0, hit: 0, touch: 0, rescue: 0, wisp: 0, summon: 0 }, woke: { jelly: new Set(), weed: new Set(), fish: new Set(), wisp: new Set() }, log: [], events: [], home: { x: 0, y: 0, z: 0 },
   };
   w.yaw = Math.atan(map.bendAt(s.z)); w.pitch = Math.atan(map.dropAt(s.z)); w.home = { x: w.x, y: w.y, z: w.z, yaw: w.yaw };
   w.wisps = map.wisps.map(q => ({ x: q.x, y: q.y, z: q.z, on: true, pull: 0 }));
@@ -74,14 +74,17 @@ const PULSE_LIFE = p => p.range / K.WAVE + K.GLOW * 1.6;
 /* ---------- 聲波 ---------- */
 function ping(w, long, free) {
   const q = long ? K.LONG : K.SHORT; if (w.gap > 0 || w.quiet || w.blind > 0) return false;
-  w.gap = K.GAP; if (!free) { w.energy -= q.cost; w.noise += q.noise; w.count[long ? 'long' : 'short']++; }
+  w.gap = K.GAP; if (!free) { w.energy -= q.cost; w.noise += q.noise; w.count[long ? 'long' : 'short']++; w.log.push({ k: long ? 'long' : 'short', z: w.z }); }
   w.pulses.push({ x: w.x, y: w.y, z: w.z, t: w.time, range: q.range, loud: q.loud, power: 1, long: !!long, told: [] }); say(w, 'ping', { long: !!long });
   return true;
 }
+/* 這圈波碰得到哪些生物：第一次就照遠近排好，之後只要看走到第幾個 */
+const reach = (w, p) => (w.map.lives || []).filter(q => abs(q.z - p.z) < p.range).map(q => [hypot(q.x - p.x, q.y - p.y, q.z - p.z), q]).filter(q => q[0] < p.range * .9).sort((a, b) => a[0] - b[0]);
 /* 波走到誰那裡，誰才聽到 */
 function carry(w) {
   for (const p of w.pulses) {
-    const R = (w.time - p.t) * K.WAVE; if (R < p.range + 5) for (const q of w.wisps) if (!q.awake && abs(q.z - p.z) < R && hypot(q.x - p.x, q.y - p.y, q.z - p.z) < min(R, p.range * .9)) q.awake = true;
+    const R = (w.time - p.t) * K.WAVE; if (R < p.range + 5) w.wisps.forEach((q, i) => { if (!q.awake && abs(q.z - p.z) < R && hypot(q.x - p.x, q.y - p.y, q.z - p.z) < min(R, p.range * .9)) { q.awake = true; w.woke.wisp.add(i); } });
+    if (!p.near) { p.near = reach(w, p); p.n = 0; } while (p.n < p.near.length && p.near[p.n][0] < R) { const [d, q] = p.near[p.n++]; if (w.woke[q.k]) w.woke[q.k].add(q.id); say(w, 'wake', { k: q.k, x: q.x, y: q.y, z: q.z, d, tone: q.tone }); }
     if (R > p.loud + 5) continue;
     for (const s of w.shades) if (!p.told.includes(s) && hypot(s.x - p.x, s.y - p.y, s.z - p.z) < min(R, p.loud)) { p.told.push(s); hear(w, s, p.x, p.y, p.z); }
     const h = w.whale; if (h.away < .3 && !p.told.includes(h) && hypot(h.x - p.x, h.y - p.y, h.z - p.z) < min(R, p.loud)) { p.told.push(h); h.glow = 1; if (h.answer <= 0) { h.answer = 7; h.sing = max(h.sing, 6); say(w, 'answer'); } }
@@ -112,7 +115,7 @@ function shades(w, dt) {
     { const c = m.cx(s.z), k = max(1, m.hw(s.z) - 1.6); s.x = clamp(s.x, c - k, c + k); s.y = max(s.y, m.fy(s.z) + 2.6); }                       // 貼著峽谷走，不會鑽進岩壁
     const vx = s.x - px, vz = s.z - pz; let to = null; if (s.state === 'hear') to = atan2(s.heard.x - s.x, s.heard.z - s.z); else if (hypot(vx, vz) > .2 * dt) to = atan2(vx, vz); if (to !== null) { const a = atan2(sin(to - s.yaw), cos(to - s.yaw)); s.yaw += clamp(a, -.9 * dt, .9 * dt); }
     d = hypot(s.x - w.x, s.y - w.y, s.z - w.z); near = min(near, d * mix(2, 1, s.rise));
-    if (w.state === 'run' && d < K.S_R && s.rise > .6) { w.energy -= K.TOUCH; w.count.touch++; w.blind = K.BLIND; s.state = 'leave'; s.t = 0; say(w, 'touch'); }
+    if (w.state === 'run' && d < K.S_R && s.rise > .6) { w.energy -= K.TOUCH; w.count.touch++; w.log.push({ k: 'touch', z: w.z }); w.blind = K.BLIND; s.state = 'leave'; s.t = 0; say(w, 'touch'); }
   }
   w.shades = w.shades.filter(s => s.state !== 'gone'); w.nearShade = near;
   // 預兆：影靠近，或快要太吵了
@@ -133,6 +136,7 @@ const lerpAngle = (a, b, t) => a + atan2(sin(b - a), cos(b - a)) * t;
 function whale(w, dt) {
   const h = w.whale, m = w.map, q0 = here(w), E = q0.end; h.glow = max(0, h.glow - dt / K.W_GLOW); h.answer -= dt; if (h.free) return;                            // 救援時由 rescue 擺
   h.away = clamp(h.away + (q0.solo && w.z > q0.a + 6 ? dt / 3 : -dt)); h.roll = damp(h.roll, 0, .8, dt);                                                          // 影的地盤：游著游著就不見了
+  if (w.state === 'wait' && (w.far -= dt) <= 0) { w.far = 11 + 3 * sin(w.time); say(w, 'far', { side: sin(w.time * 7) }); }                                          // 標題：還沒出聲就聽得到遠遠有鯨
   if (w.state === 'wait' || (h.stay -= dt) > 0) { whaleAt(w); h.y += .35 * sin(w.time * .5); return; } h.ox *= exp(-dt / 3); h.oy *= exp(-dt / 3.4);
   const want = min(w.z + K.W_AHEAD, E + 26), gap = want - h.s, v = clamp(K.SPEED * .8 + gap * .5, gap < -12 ? 0 : .6, K.W_SPEED); h.v = damp(h.v, v, .8, dt);      // 玩家停著，牠也停下來等
   whaleAt(w); const x = h.x, y = h.y, z = h.z; h.s += h.v * dt; whaleAt(w); const dx = h.x - x, dy = h.y - y, dz = h.z - z, l = hypot(dx, dz); if (l > .2 * dt) { h.py = lerpAngle(h.py ?? h.yaw, atan2(dx, dz), 1 - exp(-1.2 * dt)); h.pitch = damp(h.pitch, atan2(dy, l), 1.5, dt); } h.yaw = h.py ?? h.yaw;
@@ -249,7 +253,7 @@ function tick(w, inp, dt) {
     if (inp.sing && !q) w.hold = w.hold < 0 ? (w.armed ? 0 : -1) : w.hold + dt; else { if (w.hold >= 0 && !q) ping(w, w.hold >= K.HOLD); w.hold = -1; } w.armed = !inp.sing || w.hold >= 0;      // 靜默時按著的那一下不算
     drive(w, inp, dt); wisps(w, dt); summon(w, dt); w.energy -= (q ? K.DRAIN_QUIET : K.DRAIN) * dt;
     w.joy = max(0, w.joy - dt / K.JOY); if (w.z > here(w).end) startDuet(w);
-    else if (w.energy <= 0) { w.energy = 0; w.state = 'empty'; w.st = 0; w.quiet = false; w.quietT = 0; w.hold = -1; say(w, 'empty'); }
+    else if (w.energy <= 0) { w.energy = 0; w.state = 'empty'; w.st = 0; w.quiet = false; w.quietT = 0; w.hold = -1; w.log.push({ k: 'empty', z: w.z }); say(w, 'empty'); }
   } else if (w.state === 'empty') rescue(w, dt);
   else if (w.state === 'duet') duet(w, inp, dt);
   else if (w.state === 'end') { w.duet.wt += dt; w.whale.glow = damp(w.whale.glow, .8, 2, dt); hang(w); }

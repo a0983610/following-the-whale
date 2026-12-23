@@ -17,14 +17,14 @@ const U = G.U = {                                                       // joy�
   dark: { value: vec(ND) },                                             // 影：位置、半徑
   lampP: { value: new V3() }, lampD: { value: new V3(0, 0, 1) }, lampK: { value: new V4(4.5, 1, 1, 0) }, lampC: { value: new V3(1, .64, .3) },      // 船頭燈：照多遠、多亮、暖光團多大
   glowP: { value: new V4(0, 0, 0, 0) },                                 // 鯨發亮時照亮身邊
-  night: { value: 0 }, self: { value: 1 }, dread: { value: 0 }, snowT: { value: 0 }, wl: { value: 1 }, wv: { value: 1 }, joy: { value: new V4(0, 0, 0, 0) }, joyA: { value: 0 }, sky: { value: 0 }, bare: { value: 0 }, sunD: { value: new V3(.22, .95, .20).normalize() }, spot: { value: vec(NS) }, spotC: { value: Array.from({ length: NS }, () => new V3()) },      // sky：微光那一段的天光；spot：最近的幾盞固定光（鯨骨、熱泉），w 是暗得多快
+  night: { value: 0 }, self: { value: 1 }, dread: { value: 0 }, snowT: { value: 0 }, wl: { value: 1 }, wv: { value: 1 }, joy: { value: new V4(0, 0, 0, 0) }, joyA: { value: 0 }, sky: { value: 0 }, fwd: { value: 1 }, seat: { value: new V3() }, bare: { value: 0 }, sunD: { value: new V3(.22, .95, .20).normalize() }, spot: { value: vec(NS) }, spotC: { value: Array.from({ length: NS }, () => new V3()) },      // sky：微光那一段的天光；spot：最近的幾盞固定光（鯨骨、熱泉），w 是暗得多快；fwd：平常 1，東西只畫前面，拍照時 0，前後都畫；seat：凍結那一刻鏡頭在哪
   ball: { value: new V4(0, 0, 0, 0) }, whale: { value: new T.Matrix4() },
 };
 
 let RS = .25, NU = 1, NZ = 1, Z0 = -40;
 /* 地形的尺寸寫死在 shader 裡，要先知道格子多大 */
 G.LIB = () => `const int NP=${NP}, ND=${ND}, NS=${NS};
-  uniform sampler2D N, H, PATH; uniform float time, res, night, dread, snowT, self, wl, wv, joyA, sky, bare; uniform vec3 sunD; uniform vec4 joy; uniform vec4 spot[NS]; uniform vec3 spotC[NS]; uniform vec4 pulse[NP], pz[NP], dark[ND], lampK, glowP, ball; uniform vec3 eye, subP, lampP, lampD, lampC;
+  uniform sampler2D N, H, PATH; uniform float time, res, night, dread, snowT, self, wl, wv, joyA, sky, bare, fwd; uniform vec3 sunD, seat; uniform vec4 joy; uniform vec4 spot[NS]; uniform vec3 spotC[NS]; uniform vec4 pulse[NP], pz[NP], dark[ND], lampK, glowP, ball; uniform vec3 eye, subP, lampP, lampD, lampC;
   const float HU=${f(HU)}, RS=${f(RS)}, NU=${f(NU)}, NZ=${f(NZ)}, Z0=${f(Z0)}, WAVE=${f(K.WAVE)}, GLOW=${f(K.GLOW)};
   vec4 path(float z){ float t=clamp((z-Z0)/RS,0.,NZ-1.01), i=floor(t); return mix(texelFetch(PATH,ivec2(int(i),0),0), texelFetch(PATH,ivec2(int(i)+1,0),0), t-i); }   // 中線 x、谷底 y、半寬
   vec2 zone(float z){ return texelFetch(PATH,ivec2(int(clamp((z-Z0)/RS,0.,NZ-1.01)),1),0).xy; }                                                                          // 這一段：天光多亮、會發光的小生物多不多
@@ -115,8 +115,9 @@ G.buildScene = map => {
       const P = [], I = [], M = us.length; zs.forEach((z, j) => us.forEach((u, i) => { P.push(u, 0, z); if (i && j) { const k = j * M + i; I.push(k, k - M - 1, k - 1, k, k - M, k - M - 1); } }));
       const g = buf(new T.BufferGeometry(), 'position', P, 3); g.setIndex(new T.BufferAttribute(new Uint32Array(I), 1)); return g; }, g = grid(.25), far = grid(1); U.snap = { value: 0 };      // 稀的間距要能整除 snap 的 2 公尺，移動時地面才不會抖
     G.ground = { near: g, far };
-    G.ground.mesh = G.add('rock', g, G.mat('in vec3 position; uniform float snap; out vec3 w; out vec2 q; void main(){ q=vec2(position.x,position.z+snap); vec4 p=path(q.y); w=vec3(p.x+q.x,p.y+land(q).r,q.y); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
-      ROCK + 'in vec3 w; in vec2 q; void main(){ ' + DITHER + 'vec4 h=land(q); vec3 n=normalize(vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,.0004)),h.b)); O=vec4(rock(w,n,-h.a)*k*k,1.); }')); }
+    const gm = face => G.mat('in vec3 position; uniform float snap, face; out vec3 w; out vec2 q; void main(){ q=vec2(position.x,position.z*face+snap); vec4 p=path(q.y); w=vec3(p.x+q.x,p.y+land(q).r,q.y); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
+      ROCK + 'in vec3 w; in vec2 q; void main(){ ' + DITHER + 'vec4 h=land(q); vec3 n=normalize(vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,.0004)),h.b)); O=vec4(rock(w,n,-h.a)*k*k,1.); }', { side: face < 0 ? T.BackSide : T.FrontSide }, { face: { value: face } });
+    G.ground.mesh = G.add('rock', g, gm(1)); G.ground.rear = G.add('rock', g, gm(-1)); G.ground.rear.userData.off = true; }      // rear：往後的那一半，只有拍照能回頭看時才畫
 
   // 岩柱：一百公尺一塊，離鏡頭遠的整塊不畫
   const PV = 'in vec3 position, normal; out vec3 w, n; void main(){ w=position; n=normal; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }', pm = G.mat(PV, ROCK + 'in vec3 w, n; void main(){ ' + DITHER + 'O=vec4(rock(w,normalize(n),0.)*k*k,1.); }'); G.pillars = Array.from({ length: 14 }, () => G.add('rock', new T.BufferGeometry(), pm));
@@ -141,7 +142,7 @@ G.buildScene = map => {
 
   // 谷底和岩壁的點雲
   { const n = 130000, r = rng(3), P = new Float32Array(n * 3); for (let i = 0; i < n; i++) { P[i * 3] = r() * 2 - 1; P[i * 3 + 1] = r(); P[i * 3 + 2] = r(); }
-    G.add('dust', buf(new T.BufferGeometry(), 'position', P, 3), G.mat(`in vec3 position; out vec3 c; void main(){ float z=position.z*120.; z+=120.*floor((eye.z+38.-z)/120.+.5); vec4 p=path(z); float t=position.x, k=position.y; float u=k<.5 ? sign(t)*(p.z-3.5+abs(t)*8.) : t*(k<.86?p.z:34.); vec4 h=land(vec2(u,z)); vec3 n=vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,0.)),h.b), w=vec3(p.x+u,p.y+h.r,z)+n*.05; k=fract(k*17.3+t*3.1);
+    G.add('dust', buf(new T.BufferGeometry(), 'position', P, 3), G.mat(`in vec3 position; out vec3 c; void main(){ float z=position.z*120.; z+=120.*floor((eye.z+38.*fwd-z)/120.+.5); vec4 p=path(z); float t=position.x, k=position.y; float u=k<.5 ? sign(t)*(p.z-3.5+abs(t)*8.) : t*(k<.86?p.z:34.); vec4 h=land(vec2(u,z)); vec3 n=vec3(h.g,sqrt(max(1.-h.g*h.g-h.b*h.b,0.)),h.b), w=vec3(p.x+u,p.y+h.r,z)+n*.05; k=fract(k*17.3+t*3.1);
       { vec2 s0=sonar(w); w+=(n+normalize(w-pulse[0].xyz+vec3(0.,.01,0.))*.8)*s0.x*(.10+.55*k*k); }                    // 波掃過時，沙塵被掀起來往外推
       vec2 s=sonarN(w,n,.8); float d=distance(w,eye), tw=.6+.4*sin(time*(1.+k*3.)+k*90.), bio=step(.972,k)*smoothstep(.45,.62,textureLod(N,vec2(w.x,z)*.0125,0.).g); float a=(s.x*2.6+s.y*.62*(.3+k))*(.30+k*k*1.3)*(.12+.88*zone(z).y);
       c=mix(vec3(.04,.36,.55),vec3(.35,1.,.92),clamp(s.x*1.2,0.,1.))*a; c+=mix(vec3(.08,.85,.75),vec3(.55,.25,1.),step(.99,k))*bio*(.05*self+3.*s.x+1.3*s.y)*tw*zone(z).y; c+=spots(w,n)*(.2+k)*.8+vec3(.02,.10,.16)*zone(z).x*sky*k*.6; c+=whaleLight(w,n)*(.3+k)+aurora(w)*joyful(w)*(.2+k)*tw*1.3; c*=fogK(d)*1.2*smoothstep(1.5,5.,d);
@@ -150,7 +151,7 @@ G.buildScene = map => {
 
   // 海葵：一叢一叢長在谷底，聲波經過一起亮
   { const g = new T.InstancedBufferGeometry(), q = [], I = []; for (let i = 0; i <= 7; i++) { q.push(-1, i / 7, 0, 1, i / 7, 0); if (i) I.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2, i * 2 - 1, i * 2 + 1); } buf(g, 'position', q, 3); g.setIndex(I); G.weeds = G.window([g], 42, 105);
-    G.add('weed', g, G.mat('in vec3 position; in vec4 a; in vec2 b; out vec3 c; out vec2 q; void main(){ if(abs(a.z-eye.z-30.)>66.){ gl_Position=vec4(2.,2.,2.,1.); return; } float t=position.y; vec3 w=a.xyz; w.y+=t*a.w; w.x+=sin(time*.9+a.x*.6+t*1.6+b.y*2.)*t*t*.28; w.z+=cos(time*.7+a.z*.7+t*1.3)*t*t*.22; vec3 V=normalize(eye-w), s=normalize(cross(vec3(0.,1.,0.),V)); float d=distance(w,eye); w+=s*position.x*(.012+.035*smoothstep(.78,1.,t)+d*.0006); vec2 so=sonar(w); vec3 h=b.x<.45?vec3(.05,.95,.80):b.x<.8?vec3(.16,.42,1.):b.x<.95?vec3(.72,.22,1.):vec3(.35,.95,.40); c=h*(.03+.2*t+1.7*smoothstep(.72,1.,t))*(.05*self+1.1*joyful(w)+3.2*so.x+1.5*so.y)*(.7+.3*sin(time*1.7+b.y*6.28))*fogK(d)*smoothstep(4.,10.,d); q=vec2(position.x,t); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
+    G.add('weed', g, G.mat('in vec3 position; in vec4 a; in vec2 b; out vec3 c; out vec2 q; void main(){ if(abs(a.z-eye.z-30.*fwd)>66.){ gl_Position=vec4(2.,2.,2.,1.); return; } float t=position.y; vec3 w=a.xyz; w.y+=t*a.w; w.x+=sin(time*.9+a.x*.6+t*1.6+b.y*2.)*t*t*.28; w.z+=cos(time*.7+a.z*.7+t*1.3)*t*t*.22; vec3 V=normalize(eye-w), s=normalize(cross(vec3(0.,1.,0.),V)); float d=distance(w,eye); w+=s*position.x*(.012+.035*smoothstep(.78,1.,t)+d*.0006); vec2 so=sonar(w); vec3 h=b.x<.45?vec3(.05,.95,.80):b.x<.8?vec3(.16,.42,1.):b.x<.95?vec3(.72,.22,1.):vec3(.35,.95,.40); c=h*(.03+.2*t+1.7*smoothstep(.72,1.,t))*(.05*self+1.1*joyful(w)+3.2*so.x+1.5*so.y)*(.7+.3*sin(time*1.7+b.y*6.28))*fogK(d)*smoothstep(4.,10.,d); q=vec2(position.x,t); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }',
       'in vec3 c; in vec2 q; void main(){ O=vec4(c*exp(-q.x*q.x*2.4)*smoothstep(1.,.80,q.y+q.x*q.x*.16),1.); }', Object.assign({ side: T.DoubleSide }, G.ADD)), T.Mesh, 3); }
 };
 
@@ -170,8 +171,7 @@ G.placeScene = map => {
   mesh.geometry.dispose(); mesh.geometry = g; });
   bones(map);
   const r = rng(map.seed * 31 + 5), A = [], B = [];
-  const spots = []; for (let z = 6; z < map.L + 30; z += 1) if (r() < map.zone(z, 'weed')) spots.push([z + r(), null]); for (const g of map.stages) for (let i = 0; i < (g.solo ? 0 : 46); i++) { const an = r() * 6.28, d = 6 + r() * (g.wide ? 24 : 13); spots.push([g.end + 8 + Math.sin(an) * d, Math.cos(an) * d]); }      // 深潭裡多種幾叢
-  for (const [z, su] of spots) { const w = map.hw(z), u = su !== null ? su : (r() < .5 ? -1 : 1) * w * (.35 + .6 * Math.sqrt(r())), hue = r(), m = 14 + r() * 46 | 0; for (let i = 0; i < m; i++) { const an = r() * 6.28, d = Math.sqrt(r()) * (.5 + r() * 1.1), Z = z + Math.sin(an) * d, x = map.cx(Z) + u + Math.cos(an) * d, y = map.height(x, Z); if (y - map.fy(Z) > 4) continue; A.push(x, y - .05, Z, (.35 + r() * 1.1) * (1.2 - d * .35)); B.push(hue, r()); } }
+  for (const { z, u, tone } of map.weeds) { const m = 14 + r() * 46 | 0; for (let i = 0; i < m; i++) { const an = r() * 6.28, d = Math.sqrt(r()) * (.5 + r() * 1.1), Z = z + Math.sin(an) * d, x = map.cx(Z) + u + Math.cos(an) * d, y = map.height(x, Z); if (y - map.fy(Z) > 4) continue; A.push(x, y - .05, Z, (.35 + r() * 1.1) * (1.2 - d * .35)); B.push(tone, r()); } }
   G.weeds.set(A, B);
 };
 /* 骨頭：沿著彎的線掃出管子。脊椎一節一節鼓起來，上面有棘突；頭骨扁而寬 */
@@ -188,9 +188,9 @@ function bones(map) {
   const g = buf(buf(new T.BufferGeometry(), 'position', P, 3), 'q', Q, 4); g.setIndex(new T.BufferAttribute(new Uint32Array(I), 1)); g.computeVertexNormals(); { const a = g.attributes.normal.array; for (let i = 0; i < a.length / 3; i += M + 1) for (let k = 0; k < 3; k++) { const p = i * 3 + k, q = (i + M) * 3 + k; a[p] = a[q] = (a[p] + a[q]) / 2; } } G.bones.geometry.dispose(); G.bones.geometry = g; G.bones.userData.z = map.bows.length ? (map.bones.z0 + map.bones.z1) / 2 : 1e9; G.bones.userData.far = 170; G.hangs.set(A, B); G.spore.value.set(map.bones.z0 + 12, map.bones.z1, 0, map.bows.length ? 1 : 0);
 }
 /* 每格：離太遠的整塊不畫；挑最近的幾盞固定光 */
-G.updateScene = (map, eye) => {
+G.updateScene = (map, eye) => { const all = U.fwd.value < .5, z = eye.z - (all ? 31 : 0); G.ground.rear.userData.off = !all;
   { const up = eye.y - map.fy(eye.z), m = G.ground.mesh; m.geometry = up > (m.geometry === G.ground.far ? 13 : 15) ? G.ground.far : G.ground.near; }
-  G.weeds.update(eye.z); G.hangs.update(eye.z); G.spore.value.w = map.bows.length && eye.z > map.bones.z0 - 70 && eye.z < map.bones.z1 + 30 ? 1 : 0; for (const m of [...G.pillars, G.bones]) m.userData.off = m.userData.z - eye.z > (m.userData.far || 185) || m.userData.z - eye.z < -85;
-  const near = map.lights.map(q => [q, Math.abs(q.z - eye.z - 14)]).filter(q => q[1] < 32).sort((a, b) => a[1] - b[1]); for (let i = 0; i < NS; i++) { const q = near[i], C = U.spotC.value[i]; if (q) { U.spot.value[i].set(q[0].x, q[0].y, q[0].z, q[0].k); C.set(...q[0].c).multiplyScalar(Core.smooth(32, 21, q[1]) * U.self.value); } else C.set(0, 0, 0); }
+  G.weeds.update(z); G.hangs.update(z); G.spore.value.w = map.bows.length && eye.z > map.bones.z0 - 70 && eye.z < map.bones.z1 + 30 ? 1 : 0; for (const m of [...G.pillars, G.bones]) m.userData.off = m.userData.z - eye.z > (m.userData.far || 185) || m.userData.z - eye.z < -85;
+  const near = map.lights.map(q => [q, Math.abs(q.z - eye.z - (all ? 0 : 14))]).filter(q => q[1] < 32).sort((a, b) => a[1] - b[1]); for (let i = 0; i < NS; i++) { const q = near[i], C = U.spotC.value[i]; if (q) { U.spot.value[i].set(q[0].x, q[0].y, q[0].z, q[0].k); C.set(...q[0].c).multiplyScalar(Core.smooth(32, 21, q[1]) * U.self.value); } else C.set(0, 0, 0); }
 };
 })();

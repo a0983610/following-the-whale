@@ -21,16 +21,19 @@ function read() {
   const kx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), ky = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0); if (kx || ky) mouse.on = false;
   const s = Math.min(innerWidth, innerHeight * 1.7) * .40; input.turn = kx || (mouse.on ? axis(mouse.x / s) : 0); input.lift = ky || (mouse.on ? axis(-mouse.y / (s * .72)) : 0); input.sing = !!(keys.Space || mouse.L); input.quiet = !!(keys.ShiftLeft || keys.ShiftRight || mouse.R); return input;
 }
-addEventListener('pointermove', e => { const x = e.clientX - innerWidth / 2, y = e.clientY - innerHeight / 2; if (!mouse.on && Math.hypot(x - mouse.x, y - mouse.y) < 3) return; mouse.x = x; mouse.y = y; mouse.on = true; guide.kb = false; });
-addEventListener('pointerdown', e => { if (e.target.closest('.hit')) return; Sound.unlock(); if (mode === 'title' && e.button === 0) return begin(); if (e.button === 0) mouse.L = true; if (e.button === 2) mouse.R = true; });
-addEventListener('pointerup', e => { if (e.button === 0) mouse.L = false; if (e.button === 2) mouse.R = false; }); addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('pointermove', e => { if (mode === 'photo') return Photo.move(e); const x = e.clientX - innerWidth / 2, y = e.clientY - innerHeight / 2; if (!mouse.on && Math.hypot(x - mouse.x, y - mouse.y) < 3) return; mouse.x = x; mouse.y = y; mouse.on = true; guide.kb = false; });
+addEventListener('pointerdown', e => { if (e.target.closest('.hit')) return; Sound.unlock(); if (mode === 'photo') return Photo.down(e); if (mode === 'title' && e.button === 0) return begin(); if (e.button === 0) mouse.L = true; if (e.button === 2) mouse.R = true; });
+addEventListener('wheel', e => { if (mode === 'photo') Photo.wheel(e); }, { passive: true });
+addEventListener('pointerup', e => { if (mode === 'photo') return Photo.up(e); if (e.button === 0) mouse.L = false; if (e.button === 2) mouse.R = false; }); addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
-  if (/^(Space|Arrow)/.test(e.code) && !e.target.closest('input')) e.preventDefault(); if (e.repeat) return; keys[e.code] = true; Sound.unlock(); if (/^(Space|Shift|Arrow|Key[WASD])/.test(e.code)) guide.kb = true;
+  if (/^(Space|Arrow)/.test(e.code) && !e.target.closest('input')) e.preventDefault(); if (e.repeat) return; Sound.unlock();
+  if (mode === 'photo') { if (e.code === 'Escape' || e.code === 'KeyC') return unshoot(); if (e.code === 'Enter' && !e.target.closest('button')) return Photo.save(); if (e.code === 'KeyH') return document.body.classList.toggle('bare'); if (e.code === 'KeyM') return mute(); return e.target.closest('input') && /^Arrow/.test(e.code) ? null : Photo.key(e.code, true); }
+  keys[e.code] = true; if (/^(Space|Shift|Arrow|Key[WASD])/.test(e.code)) guide.kb = true;
   if (mode === 'title' && (e.code === 'Space' || e.code === 'Enter')) { keys.Space = false; return begin(); }
-  if (e.code === 'Escape' || e.code === 'KeyP') { if (mode === 'run') pause(); else if (mode === 'pause') resume(); } if (e.code === 'KeyM') mute(); if (e.code === 'KeyH') document.body.classList.toggle('bare');
+  if (e.code === 'Escape' || e.code === 'KeyP') { if (mode === 'run') pause(); else if (mode === 'pause') resume(); } if (e.code === 'KeyC') shoot(); if (e.code === 'KeyM') mute(); if (e.code === 'KeyH') document.body.classList.toggle('bare');
 });
-addEventListener('keyup', e => { keys[e.code] = false; });
-const drop = () => { for (const k in keys) keys[k] = false; mouse.L = mouse.R = false; };
+addEventListener('keyup', e => { keys[e.code] = false; Photo.key(e.code, false); });
+const drop = () => { for (const k in keys) keys[k] = false; for (const k in Photo.keys) Photo.key(k, false); mouse.L = mouse.R = false; };
 const away = () => { drop(); if (mode === 'run' && !api.keepOnBlur) pause(); }; addEventListener('blur', away); document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
 
 /* ---------- 畫面上的字 ---------- */
@@ -53,36 +56,43 @@ function marks(w) {
 function mute() { Sound.setMuted(!Sound.muted); label(); }
 const label = () => { $('mute').textContent = Sound.muted ? '聲音：關' : '聲音：開'; };
 const BEST = 'xunjing.best5', store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 不能存就算了 */ } } };
-let gain = clamp(+store.get('xunjing.bright') || 1, .6, 2.4); $('bright').value = gain; $('bright').addEventListener('input', e => { gain = +e.target.value; store.set('xunjing.bright', gain); });
+let gain = clamp(+store.get('xunjing.bright') || 1, .6, 2.4); const tune = () => { for (const id of ['bright', 'bright0']) $(id).value = gain; $('tuneWhale').style.fill = Tune.color(gain); $('tune').style.background = Tune.back(gain); }; tune(); for (const id of ['bright', 'bright0']) $(id).addEventListener('input', e => { gain = +e.target.value; store.set('xunjing.bright', gain); tune(); });
 
 /* ---------- 流程 ---------- */
-let early = false, view = 0, black = 1, blackTo = 0, ended = false, wispN = 0;
-function toTitle() { world = Rules.create(map, { wait: true }); mode = 'title'; view = 0; ended = early = false; blackTo = 0; shown = ''; show('hint', false); show('title', true); show('hud', false); show('end', false); show('pause', false); show('chapter', false); document.body.classList.remove('playing'); G.placed = false; }
+let early = false, since = -1, view = 0, black = 1, blackTo = 0, ended = false, wispN = 0;
+function toTitle() { world = Rules.create(map, { wait: true }); mode = 'title'; view = 0; ended = early = false; blackTo = 0; shown = ''; show('hint', false); show('title', true); show('hud', false); show('end', false); show('pause', false); show('chapter', false); document.body.classList.remove('playing'); G.placed = false; since = -1; const b = store.get(BEST); $('was').textContent = b ? `最安靜的一次　出聲 ${b.sing} 次` + (b.rescue ? `、被托起 ${b.rescue} 次` : '') : ''; }
 function begin() { if (mode !== 'title') return; if (black > .5) { early = true; return; } early = false; Sound.unlock();      // 標題還在淡入就按了：先記住，亮起來就開始
-  Rules.begin(world); mode = 'run'; show('title', false); show('hud', true); document.body.classList.add('playing'); }
+  Rules.begin(world); since = 0; mode = 'run'; show('title', false); show('hud', true); document.body.classList.add('playing'); }
 function pause() { if (mode !== 'run') return; mode = 'pause'; drop(); show('pause', true); document.body.classList.remove('playing'); Sound.suspend(true); }
 function resume() { if (mode !== 'pause') return; mode = 'run'; show('pause', false); document.body.classList.add('playing'); Sound.suspend(false); }
+/* 拍照：從玩到一半、暫停、成績進來，離開就回到原來的地方 */
+let from0 = 'run';
+function shoot() { if (mode !== 'run' && mode !== 'pause') return; from0 = mode; drop(); mode = 'photo'; Sound.suspend(false); Sound.still(true); document.body.classList.remove('playing'); Photo.enter(map, world, { sound: (n, o) => Sound.play(n, o), draw: () => render(0) }); }
+function unshoot() { if (mode !== 'photo') return; Photo.leave(); Sound.still(false); mode = from0; if (mode === 'pause') Sound.suspend(true); else if (!ended) document.body.classList.add('playing'); }
 async function again() { show('end', false); show('pause', false); Sound.suspend(false); blackTo = 1; mode = 'swap'; while (black < .98) await nap(); if (!G.q.has('map')) mapNo = 1 + mapNo * 7 % 9999; await load(mapNo); toTitle(); }
 const nap = () => new Promise(r => requestAnimationFrame(r));
 function finish(w) {
-  ended = true; document.body.classList.remove('playing'); const n = w.count.short + w.count.long, b = store.get(BEST), better = !b || w.count.rescue < b.rescue || (w.count.rescue === b.rescue && n < b.sing); if (better) store.set(BEST, { sing: n, rescue: w.count.rescue, time: w.time });
-  const m = Math.floor(w.time / 60), s = Math.floor(w.time % 60); $('stats').innerHTML = [['出聲', n + ' 次'], ['被托起', w.count.rescue + ' 次'], ['碰到影', w.count.touch + ' 次'], ['時間', `${m}:${String(s).padStart(2, '0')}`]].map(q => `<div><dt>${q[0]}</dt><dd>${q[1]}</dd></div>`).join('');
-  $('best').textContent = better ? '目前最安靜的一次' : `最安靜的一次：出聲 ${b.sing} 次、被托起 ${b.rescue} 次`; show('hud', false); show('end', true);
+  ended = true; document.body.classList.remove('playing'); const s = Score.make(w, store.get(BEST)); if (s.better) store.set(BEST, s.keep); $('word').textContent = s.word; $('stats').innerHTML = s.rows.map(q => `<div><dt>${q[0]}</dt><dd>${q[1]}</dd></div>`).join(''); $('way').innerHTML = Score.chart(w); $('life').innerHTML = Score.life(s); $('best').textContent = s.note; show('hud', false); show('end', true);
 }
+$('shoot').onclick = $('shootEnd').onclick = shoot; $('leave').onclick = unshoot; $('dark').onclick = () => Photo.clear(); $('save').onclick = () => Photo.save();
 $('resume').onclick = resume; $('mute').onclick = mute; $('restart').onclick = $('again').onclick = () => again();
 
 /* ---------- 規則裡發生的事，變成聲音和畫面 ---------- */
 let kick = 0, shake = 0; const right = new V3(), tmp = new V3(), look = new V3();
 const side = (x, y, z) => { tmp.set(x, y, z).sub(cam.position).normalize(); return clamp(tmp.dot(right) * 1.2, -1, 1); };
+/* 被叫醒的生物回一聲：波走到牠那裡才響，左右和遠近是真的。同一種太密就少響幾個，對唱時小聲，才不會蓋過歌 */
+const nextReply = {}, EVERY = { jelly: .06, weed: .12, fish: .5, bone: .15 };
+function reply(w, e) { if (w.time < (nextReply[e.k] || 0) && w.time > nextReply[e.k] - 1) return; nextReply[e.k] = w.time + EVERY[e.k]; Sound.play('wake', { k: e.k, tone: e.tone, pan: side(e.x, e.y, e.z), g: (w.duet ? .3 : 1) / (1 + e.d / 26) }); }
 function react(w) {
   for (const e of w.events) {
     Guide.tell(guide, e.name, e);
+    if (e.name === 'wake') { reply(w, e); continue; }
     if (e.name === 'ping') {
       const echo = []; for (const [a, p] of [[0, 0], [.7, -.55], [-.7, .55], [1.57, -.95], [-1.57, .95]]) { const d = map.ray(w.x, w.y, w.z, Math.sin(w.yaw + a), 0, Math.cos(w.yaw + a), 40); if (d < 40) echo.push({ delay: .08 + 2 * d / K.WAVE, pan: p, gain: 1 - d / 46 }); }
       Sound.play('ping', { long: e.long, echo }); kick = e.long ? 1.6 : 1; G.flash = e.long ? -1 : -.7;
-    } else if (e.name === 'sing' || e.name === 'answer') { const h = w.whale, d = Math.hypot(h.x - w.x, h.y - w.y, h.z - w.z), p = side(h.x, h.y, h.z); Sound.play(e.name, { pan: p, near: clamp(1 - d / 80) }); glint(p); }
+    } else if (e.name === 'sing' || e.name === 'answer') { const h = w.whale, d = Math.hypot(h.x - w.x, h.y - w.y, h.z - w.z), p = side(h.x, h.y, h.z); Sound.play(e.name, { live: true, near: clamp(1 - d / 80) }); glint(p); }
     else if (e.name === 'wisp') { Sound.play('wisp', { n: wispN++ }); G.flash = .9; } else if (e.name === 'hit') { Sound.play('hit', { hard: e.hard }); shake = .5 + e.hard; }
-    else if (e.name === 'note') { const h = w.whale; Sound.play('note', { long: e.long, whale: e.whale, pan: e.whale ? side(h.x, h.y, h.z) * .6 : 0 }); if (e.whale) kick = Math.max(kick, .5); else { kick = e.long ? 1.4 : .9; G.flash = e.long ? .8 : .5; } }
+    else if (e.name === 'note') { const h = w.whale; Sound.play('note', { long: e.long, whale: e.whale, live: e.whale }); if (e.whale) kick = Math.max(kick, .5); else { kick = e.long ? 1.4 : .9; G.flash = e.long ? .8 : .5; } }
     else if (e.name === 'enter') { chapter(e.stage); if (e.stage) Sound.play('enter'); } else if (e.name === 'yes' || e.name === 'part') { Sound.play(e.name, e); G.flash = 1; } else if (e.name === 'wave') kick = Math.max(kick, .9);
     else { Sound.play(e.name, e); if (e.name === 'touch') shake = 1.2; if (e.name === 'rescued') G.placed = false; }
   }
@@ -94,6 +104,7 @@ const glint = p => { const e = $(p < 0 ? 'left' : 'rightG'); e.style.setProperty
 /* ---------- 鏡頭 ---------- */
 let cy = 0, cp = 0, dist = 9.6, duoV = 0, duoW = 0, duoS = null, duoT = 0; const df = new V3(), da = new V3(), off = new V3(), from = new V3(), aim = new V3(), tp = new V3(), ta = new V3();
 function camera(w, dt) {
+  if (mode === 'photo') return Photo.look();
   if (!G.placed) { cy = w.yaw; cp = w.pitch; dist = 9.6; if (!w.duet) duoV = duoW = 0; }
   cy = damp(cy, w.yaw, 3.4, dt); cp = damp(cp, w.pitch, 2.6, dt); const cs = Math.cos(cp * .7), dx = Math.sin(cy) * cs, dy = Math.sin(cp * .7), dz = Math.cos(cy) * cs;
   // 從船往後退，退到快碰到岩石為止
@@ -109,7 +120,7 @@ function camera(w, dt) {
   { tmp.copy(from).add(off); const n = map.hit(tmp.x, tmp.y, tmp.z, .9); if (n) off.addScaledVector(look.set(n.nx, n.ny * .6, n.nz), 5 * dt); else off.multiplyScalar(Math.exp(-dt * .7)); if (!G.placed) off.set(0, 0, 0); if (off.length() > 3) off.setLength(3); from.add(off); }      // 鏡頭碰到岩石就被推開
   if (w.state === 'empty') { const u = smooth(0, 5, w.st); from.y += 2.2 * u; from.addScaledVector(tmp.set(-dz, 0, dx), 5 * u); aim.lerp(tmp.set(w.x, w.y - .5, w.z), u * .8); }
   // 標題：從側後方看，鯨就在旁邊，只是還看不見
-  const s = map.start, X = map.cx(s.z), Y = map.fy(s.z) + s.h, sw = Math.sin(time * .13) * .5; tp.set(X - 9.5 + sw, Y + .9, s.z - 9); ta.set(X + 3.4, Y + 2.0, s.z + 5);
+  const s = map.start, X = map.cx(s.z), Y = map.fy(s.z) + s.h, sw = Math.sin(time * .13) * .5; tp.set(X - 9.5, Y + .9, s.z - 9); ta.set(X + 3.4, Y + 2.0, s.z + 5); if (since < 0) G.placeName(tp, ta, 55, cam.aspect); tp.x += sw;
   const v = smooth(0, 1, view); cam.position.lerpVectors(tp, from, v); look.lerpVectors(ta, aim, v);
   shake = Math.max(0, shake - dt * 1.7); if (shake) { const q = shake * shake * .16; cam.position.x += Math.sin(time * 61) * q; cam.position.y += Math.sin(time * 53 + 1) * q; } kick = damp(kick, 0, 4.5, dt);
   cam.fov = 60 - 5 * (1 - v) + kick * 2.2 + (w.quietT > 0 ? -2 * smooth(0, 2, w.quietT) : 0); cam.updateProjectionMatrix(); cam.lookAt(look); cam.updateMatrixWorld(); right.set(cam.matrixWorld.elements[0], cam.matrixWorld.elements[1], cam.matrixWorld.elements[2]); G.placed = true;
@@ -119,10 +130,10 @@ function camera(w, dt) {
 const WM = new T.Matrix4(), RM = new T.Matrix4(), zero = new V3(); let hold = 0, joyT = 0;
 function uniforms(w, dt) {
   U.time.value = time; U.snowT.value += dt * (1 - w.dread) ** 2 * (w.quiet ? .7 : 1); U.night.value = Rules.night(w); U.self.value = mode === 'title' ? 0 : damp(U.self.value, 1, .5, dt); U.dread.value = w.dread; U.sky.value = U.self.value * map.zone(cam.position.z, 'sky'); U.bare.value = map.zone(cam.position.z, 'solo'); U.wv.value = 1 - w.whale.away;
-  const p = w.pulses.slice(-G.NP).reverse(); for (let i = 0; i < G.NP; i++) { const q = p[i]; if (q) { U.pulse.value[i].set(q.x, q.y, q.z, Math.max(.01, (w.time - q.t) * K.WAVE)); U.pz.value[i].set(q.range, q.power, 0, 0); } else U.pulse.value[i].w = -1; }      // 最新的排第一個，海雪和扭曲都看它
+  const p = (Photo.dark ? [] : w.pulses).concat(Photo.waves).slice(-G.NP).reverse(), far = q => q.R ?? Math.max(.01, (w.time - q.t) * K.WAVE); for (let i = 0; i < G.NP; i++) { const q = p[i]; if (q) { U.pulse.value[i].set(q.x, q.y, q.z, far(q)); U.pz.value[i].set(q.range, q.power, 0, 0); } else U.pulse.value[i].w = -1; }      // 最新的排第一個，海雪和扭曲都看它
   const h = w.whale; RM.makeRotationFromEuler(new T.Euler(-h.pitch, h.yaw, (w.duet ? .05 : -.16) + .12 * Math.sin(time * .23) + h.roll, 'YXZ')); WM.copy(RM).setPosition(h.x, h.y, h.z); U.whale.value.copy(WM); U.glowP.value.set(h.x, h.y - 1, h.z, h.glow); U.wl.value = w.state === 'empty' ? .3 : 1; U.joyA.value = w.joy * (w.kin ? .42 : 1); if (w.duet) joyT = w.duet.wt; else joyT += dt; if (duoS) U.joy.value.set(duoS.x, duoS.y, duoS.z, Math.max(0, (joyT - .1) * 9));
-  U.eye.value.copy(cam.position); U.snap.value = Math.round(cam.position.z / 2) * 2;
-  const c = comp.uniforms, q = p[0], age = q ? w.time - q.t : 9; if (age < 1.1) { tmp.set(q.x, q.y, q.z).project(cam); c.shock.value.set(tmp.x * .5 + .5, tmp.y * .5 + .5, age * 1.15 + .02, (q.long ? .060 : .040) * (w.duet ? .3 : 1) * smooth(1.1, .1, age)); } else c.shock.value.w = 0;
+  U.eye.value.copy(cam.position); if (mode !== 'photo') U.seat.value.copy(cam.position); U.snap.value = Math.round(cam.position.z / 2) * 2;
+  const c = comp.uniforms, q = p[0], age = q ? far(q) / K.WAVE : 9; if (age < 1.1 && tmp.set(q.x, q.y, q.z).project(cam).z < 1) { c.shock.value.set(tmp.x * .5 + .5, tmp.y * .5 + .5, age * 1.15 + .02, (q.long ? .060 : .040) * (w.duet ? .3 : 1) * smooth(1.1, .1, age)); } else c.shock.value.w = 0;
   black = damp(black, blackTo, blackTo ? 6 : 2.2, dt); if (w.state === 'empty') black = Math.max(black, smooth(K.E_DARK + K.E_RISE, K.E_DARK + K.E_RISE + K.E_FADE * .9, w.st)); c.fade.value = 1 - black; c.gain.value = gain * (1 + .35 * U.night.value); c.calm.value = damp(c.calm.value, Math.max(w.quiet ? 1 : 0, w.dread * .8), 2, dt);
 }
 function draw() {
@@ -133,15 +144,18 @@ function hud(w, dt) {
 }
 function step(raw) {
   const dt = Math.min(raw * api.rate, api.rate > 1 ? .3 : .1), w = world;      // 平常最多補 0.1 秒；測試快轉時可以一格走多一點
-  time += dt;
+  if (mode === 'photo') { Photo.step(Math.min(raw, .05)); return render(0); }
+  time += dt; if (since >= 0 && since < 9) since += dt;
   if (mode === 'run' || mode === 'title') { const inp = api.input || (api.auto && mode === 'run' ? (api.pilot = api.pilot || Pilot.make('會玩', 1)) : null); if (!api.manual) { if (inp && inp.drive) { w.acc += dt; while (w.acc >= K.STEP) { w.acc -= K.STEP; Rules.tick(w, inp.drive(w, K.STEP), K.STEP); } } else Rules.advance(w, inp || read(), dt); } react(w); }
   if (early && mode === 'title' && black <= .5) begin();
   if (mode === 'run') { view = Math.min(1, view + dt / 3.4); hud(w, dt); if (w.state === 'end' && w.st > .5 && !ended) finish(w); }
   render(dt);
 }
+/* 這裡聽起來像哪裡：頭頂的天光、鯨骨裡面、影的地盤、離最近的熱泉多近在哪一邊 */
+function place(w) { const z = w.z, b = map.bones, bones = map.bows.length ? smooth(b.z0 - 6, b.z0 + 26, z) * smooth(b.z1 + 18, b.z1 - 4, z) : 0; let vent = 0, pan = 0; for (const v of map.vents) if (v.s === 1 && Math.abs(v.z - z) < 40) { const k = 1 / (1 + (Math.hypot(v.x - w.x, v.y - w.y, v.z - z) / 9) ** 2); if (k > vent) { vent = k; pan = side(v.x, v.y, v.z); } } return { sky: map.zone(z, 'sky'), bones, solo: map.zone(z, 'solo'), vent, pan }; }
 function render(dt) {
-  const w = world; G.flash = damp(G.flash, 0, 2.6, dt); if (beat) G.flash = .55 * Math.sin(beat * 4.2); if (w.joy) G.flash = Math.max(G.flash, w.joy * (1 + .15 * Math.sin(time * 1.7))); camera(w, dt); G.updateSub(w, time, dt); G.updateLife(w, dt); G.updatePod(w, dt); uniforms(w, dt); for (const n in G.parts) if (n !== 'shade') for (const m of G.parts[n]) m.visible = !G.hidden[n] && !m.userData.off && !(n === 'whale' && w.whale.away > .99) && !(n === 'pod' && !w.kin); draw();
-  Sound.update({ speed: w.v / K.SPEED, quiet: w.quiet, dread: w.dread, charge: hold, scrape: w.scrape > 0 && w.state === 'run', deep: clamp(w.z / map.L), hush: mode === 'title' ? .35 : w.duet ? .45 : black * .7, alive: w.state !== 'empty' && mode !== 'title' });
+  const w = world; G.flash = damp(G.flash, 0, 2.6, dt); if (beat) G.flash = .55 * Math.sin(beat * 4.2); if (w.joy) G.flash = Math.max(G.flash, w.joy * (1 + .15 * Math.sin(time * 1.7))); camera(w, dt); G.updateSub(w, time, dt); G.updateName(mode === 'title' ? -1 : since < 0 ? 9 : since); G.updateLife(w, dt); G.updatePod(w, dt); uniforms(w, dt); for (const n in G.parts) if (n !== 'shade') for (const m of G.parts[n]) m.visible = !G.hidden[n] && !m.userData.off && !(n === 'whale' && w.whale.away > .99) && !(n === 'pod' && !w.kin); draw();
+  Sound.update({ speed: w.v / K.SPEED, quiet: w.quiet, dread: w.dread, charge: hold, scrape: w.scrape > 0 && w.state === 'run', deep: clamp(w.z / map.L), hush: mode === 'title' ? .35 : mode === 'photo' ? .8 : w.duet ? .45 : black * .7, alive: w.state !== 'empty' && mode !== 'title', whale: side(w.whale.x, w.whale.y, w.whale.z), place: place(w) });
 }
 function frame(now) {
   requestAnimationFrame(frame); const raw = Math.max(0, (now - last) / 1000); last = now; if (mode === 'load' || (mode === 'pause' && !api.manual)) return;
@@ -152,9 +166,9 @@ function frame(now) {
 async function load(no, tell = () => { }) { map = Canyon.make(no, { lazy: true }); const n = map.steps.length; for (let i = 0; i < n; i++) { map.steps[i](); if (i % 3 === 2) { tell(i / n); await nap(); } } G.terrain(map); if (G.pillars) { G.placeScene(map); G.placeLife(map); } }
 async function boot() {
   const t0 = performance.now(), bar = p => { $('bar').style.transform = `scaleX(${p})`; api.bar.push(p); }; bar(.03); await nap(); await nap(); Core.noise(); bar(.12); await nap(); await load(mapNo, p => bar(.12 + .3 * p));
-  bar(.45); await nap(); G.buildScene(map); G.buildWhale(); bar(.55); await nap(); G.buildLife(); G.buildSub(); G.placeScene(map); G.placeLife(map); bar(.62); await nap();
+  bar(.45); await nap(); G.buildScene(map); G.buildWhale(); bar(.55); await nap(); G.buildLife(); G.buildSub(); G.buildName(); G.placeScene(map); G.placeLife(map); bar(.62); await nap();
   G.onSize((w, h, W, H) => { if (rtS) { rtS.dispose(); rtC.dispose(); } rtS = G.rt(w, h, { depthBuffer: true }); rtC = G.rt(w, h, { type: T.UnsignedByteType }); bloom.size(w, h); cam.aspect = W / H; cam.updateProjectionMatrix(); U.res.value = h / (2 * Math.tan(cam.fov * Math.PI / 360)); comp.uniforms.asp.value.set(W / H, 1); fin.uniforms.px.value.set(1 / w, 1 / h); });
-  toTitle(); mode = 'load'; for (const s of G.shades) { s.core.visible = true; for (const v of s.veils) v.visible = true; } R.setRenderTarget(rtS); let done = false; R.compileAsync(G.scene, cam).then(() => { done = true; }); let p = .62; while (!done) { p += (.93 - p) * .06; bar(p); await nap(); }
+  toTitle(); mode = 'load'; for (const s of G.shades) { s.core.visible = true; for (const v of s.veils) v.visible = true; } R.setRenderTarget(rtS); let done = false; R.compileAsync(G.scene, cam).then(() => { done = true; }); let p = .62; const t1 = performance.now(); while (!done && performance.now() - t1 < 4000) { p += (.93 - p) * .06; bar(p); await nap(); }      // 最多等 4 秒：顯卡被別的程式佔滿時，瀏覽器可能一直不回報編好了，直接畫第一格它就會編完
   Sound.prepare(); world.pulses = []; render(.016); G.gl.finish(); bar(1); await nap(); label(); api.bootMs = performance.now() - t0; mode = 'title'; last = performance.now(); show('loading', false); window.ready = true;
 }
 
@@ -166,7 +180,7 @@ const api = window.__game = {
     const w = world = Rules.create(map, { energy: o.energy }); w.z = o.z ?? api.z(1, .4); w.stage = map.stages.findIndex(q => w.z < q.b); w.whale.away = map.stages[w.stage].solo && w.z > map.stages[w.stage].a + 20 ? 1 : 0; w.passed = o.shade !== undefined; w.x = map.cx(w.z) + (o.u || 0); w.y = map.fy(w.z) + (o.h ?? 5.5); w.yaw = Math.atan(map.bendAt(w.z)) + (o.yaw || 0); w.pitch = Math.atan(map.dropAt(w.z)); w.v = o.quiet ? K.SPEED_QUIET : K.SPEED; w.time = 100; w.whale.s = w.z + (o.whale ?? K.W_AHEAD); w.whale.yaw = Math.atan(map.bendAt(w.whale.s)); Rules.whaleAt(w); w.whale.glow = o.glow || 0;
     if (o.quiet) { w.quiet = true; w.quietT = o.quiet; } if (o.wave !== undefined) w.pulses.push({ x: w.x, y: w.y, z: w.z, t: w.time - o.wave, range: (o.long ? K.LONG : K.SHORT).range, loud: 0, power: 1, long: !!o.long, told: [] });
     if (o.shade) { const s = o.shade, z = w.z + s.dz; w.shades = [Object.assign(Rules.shade(map.cx(z) + (s.du || 0), map.fy(z) + (s.dh || 5.5), z, true), { state: s.state || 'idle', heard: { x: w.x, y: w.y, z: w.z } })]; } else if (o.shade === null) w.shades = []; w.dread = o.dread || 0;
-    mode = 'run'; view = 1; black = 0; blackTo = 0; ended = false; shown = ''; api.pilot = null; for (const s of ['title', 'end', 'pause', 'chapter']) show(s, false); show('hud', true); G.placed = false; document.body.classList.add('playing');
+    mode = 'run'; view = 1; black = 0; blackTo = 0; ended = false; since = -1; shown = ''; api.pilot = null; if (Photo.on) Photo.leave(); for (const s of ['title', 'end', 'pause', 'chapter']) show(s, false); show('hud', true); G.placed = false; document.body.classList.add('playing');
   },
   z(i, f) { const q = map.stages[i]; return q.a + (q.body - q.a) * f; },      // 第 i 段（從 0 算）走到幾成的地方
   /* 直接跳到第 stage 段的對唱：phase 是 listen（換你唱）、yes（唱對了多久：wt）；part 唱到結局的第幾句 */
@@ -174,7 +188,7 @@ const api = window.__game = {
     const i = o.stage ?? 1; api.jump({ z: map.stages[i].end - 1, energy: o.energy, shade: null }); const w = world, s = Rules.stage(map, i); w.wisps = []; Rules.startDuet(w); w.x = s.x; w.y = s.y; w.z = s.z; w.yaw = s.yaw; w.v = 0; w.vel = { x: 0, y: 0, z: 0 }; const d = w.duet; d.tries = o.tries || 0; if (o.part) { d.part = o.part; d.song = d.songs[o.part]; w.kin = 3 * o.part; } if (o.phase) { d.phase = o.phase; d.i = d.song.length; } duoV = 1; duoW = 0; duoS = s; G.placed = true;
     if (o.wt) { if (d.songs.length > 1) { d.part = 2; d.song = d.songs[2]; w.kin = 9; } w.whale.away = 0; d.won = true; d.phase = 'yes'; d.heard = d.song.slice(); w.joy = clamp(o.wt / 2.5); d.wt = o.wt; duoW = smooth(.6, 7, o.wt); for (const t of [.05, 1.7, 3.6, 5.8, 8.2]) if (o.wt > t) w.pulses.push({ x: s.x, y: s.y + 3, z: s.z + 12, t: w.time - (o.wt - t), range: 95, loud: 0, power: 1.1, long: true, told: [] }); }
   },
-  get guide() { return guide; }, hush() { guide.off = true; }, teach() { guide = Guide.create(); }, toTitle, begin, draw: (dt = 0) => render(dt),
+  get guide() { return guide; }, get since() { return since; }, shoot, unshoot, hush() { guide.off = true; }, teach() { guide = Guide.create(); }, toTitle, begin, draw: (dt = 0) => render(dt),
   /* 讀畫面：把現在這一格畫好，回傳一塊區域的平均亮度（0～255） */
   read(x = 0, y = 0, w = 1, h = 1) { render(0); const W = rtC.width, H = rtC.height, X = Math.floor(x * W), Y = Math.floor(y * H), ww = Math.max(1, Math.floor(w * W)), hh = Math.max(1, Math.floor(h * H)), d = new Uint8Array(ww * hh * 4); R.readRenderTargetPixels(rtC, X, Y, ww, hh, d); const s = [0, 0, 0]; let top = 0; for (let i = 0; i < d.length; i += 4) { s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; top = Math.max(top, d[i + 1]); } return { r: s[0] / ww / hh, g: s[1] / ww / hh, b: s[2] / ww / hh, top, d: api.raw ? Array.from(d) : null, w: ww, h: hh }; },
 };

@@ -62,7 +62,7 @@ function make(seed, o = {}) {
     return fy(z) + (H[k] + (H[k + 1] - H[k]) * f) * (1 - g) + (H[k + nu] + (H[k + nu + 1] - H[k + nu]) * f) * g;
   };
 
-  const map = { seed, L, seg, at, cx, fy, hw, bendAt, dropAt, height, CEIL, HU, res, nu, nz, z0, H, CX, FY, HW, rocks: [], bones: [], bows: [], vents: [], lights: [], wisps: [], shades: [], schools: [], jellies: [], start: { z: 8, h: 6 }, stages, end: stages[stages.length - 1].end, pass: null,
+  const map = { seed, L, seg, at, cx, fy, hw, bendAt, dropAt, height, CEIL, HU, res, nu, nz, z0, H, CX, FY, HW, rocks: [], bones: [], bows: [], vents: [], lights: [], wisps: [], shades: [], schools: [], jellies: [], weeds: [], lives: [], start: { z: 8, h: 6 }, stages, end: stages[stages.length - 1].end, pass: null,
     see: z => blend(clamp(z, 0, L - .01), 'see'), zone: (z, k) => blend(clamp(z, 0, L - .01), k) };
 
   /* 兩根岩柱中間的縫：碰在一起可以、寬得過去也可以，剛好比船窄一點就會夾住船（D023） */
@@ -154,7 +154,14 @@ function make(seed, o = {}) {
     for (const g of stages) { const z = g.end + 8, far = (g.wide || 22) + 2; if (g.solo) continue;      // 影的地盤出口什麼都沒有
       for (let i = 0; i < 15; i++) { const a = -.25 + i / 14 * (PI + .5) + (r() - .5) * .2, d = far + r() * 9, Z = z + sin(a) * d * 1.15, u = cos(a) * d; map.jellies.push({ u: cx(z) + u - cx(Z), h: (abs(u) > far - 5 ? 21 : 9) + r() * 9, z: Z, s: .5 + r() * .9, hue: r(), k: r() }); }
       map.schools.push({ x: cx(z), y: fy(z) + 15, z: z + 4 }); }
-    map.jellies.sort((a, b) => a.z - b.z); map.lights.sort((a, b) => a.z - b.z); }
+    map.jellies.sort((a, b) => a.z - b.z); map.lights.sort((a, b) => a.z - b.z); lives(); }
+  /* 海葵一叢一叢長在哪（自己一組亂數，不動到上面的順序，地圖才不會變），再把聽得到聲波的生物列成一張表給規則用 */
+  function lives() {
+    const q = rng(seed * 31 + 5), add = (k, x, y, z, tone) => map.lives.push({ k, x, y, z, tone, id: map.lives.length }); for (let z = 6; z < L + 30; z += 1) if (q() < map.zone(z, 'weed')) { const Z = z + q(); map.weeds.push({ z: Z, u: (q() < .5 ? -1 : 1) * hw(Z) * (.35 + .6 * sqrt(q())) }); }
+    for (const g of stages) for (let i = 0; i < (g.solo ? 0 : 46); i++) { const an = q() * 6.28, d = 6 + q() * (g.wide ? 24 : 13); map.weeds.push({ z: g.end + 8 + sin(an) * d, u: cos(an) * d }); }      // 深潭裡多種幾叢
+    for (const w of map.weeds) { w.tone = q(); const x = cx(w.z) + w.u, y = height(x, w.z); if (y - fy(w.z) < 4) add('weed', x, y + .5, w.z, w.tone); }
+    for (const j of map.jellies) add('jelly', cx(j.z) + j.u, fy(j.z) + j.h, j.z, j.k); for (const s of map.schools) add('fish', s.x, s.y, s.z, .5); if (map.bows.length) for (let z = map.bones.z0 + 26, i = 0; z < map.bones.z1; z += 3.5, i++) add('bone', cx(z), fy(z) + 13, z, i * .618 % 1);
+  }
   /* 分段算，載入時才有進度；node 直接一次做完 */
   map.steps = []; for (let j = 0; j < nz; j += 200) map.steps.push(() => { for (let k = j; k < min(nz, j + 200); k++) row(k); });
   map.steps.push(rocks, things, pools);

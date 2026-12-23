@@ -1,7 +1,7 @@
-// 規則測試（M1～M23）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 40 秒（整趟的部分用好幾個執行緒同時跑）
+// 規則測試（M1～M25）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 40 秒（整趟的部分用好幾個執行緒同時跑）
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
 'use strict';
-const { Worker, isMainThread, workerData, parentPort } = require('worker_threads'), path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js'), Guide = require(S + '/guide.js');
+const { Worker, isMainThread, workerData, parentPort } = require('worker_threads'), path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js'), Guide = require(S + '/guide.js'), Score = require(S + '/score.js');
 const K = Rules.K, only = process.argv.slice(2).map(s => s.toUpperCase()); let bad = 0, ran = 0; const queue = [], test = (id, name, fn) => queue.push([id, name, fn]);
 async function runTest(id, name, fn) {
   if (only.length && !only.includes(id)) return; ran++; const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(1) + 's';
@@ -158,6 +158,19 @@ test('M18', '發生事情會說為什麼：撞到、影聽到、撲空、碰到�
   const g = Guide.create(), w = make(); for (const n of ['heard', 'giveup', 'touch', 'summon']) { const f = Guide.create(); Guide.tell(f, n, {}); const h = Guide.update(f, w, .01); ok(h && h.key === n, `${n} 沒有說`); } Guide.tell(g, 'heard', { engine: true }); ok(Guide.update(g, w, .01).text.includes('引擎'), '被聽到引擎時，沒說是引擎');
   const loud = listen(make({}, { z: 200 }), 14, tapAt(1.5, .06)); ok(loud.keys.includes('loud') && loud.keys.includes('summon') && loud.keys.indexOf('loud') < loud.keys.indexOf('summon'), `狂按時說了 ${loud.keys}，招來影之前要先警告`); const e = make({}, { z: 200 }); e.energy = .5; const out = listen(e, 13, {}); ok(['empty', 'carry', 'rescued'].every(q => out.keys.includes(q)), `沒電時說了 ${out.keys}`);
   const again = Guide.create(); let n = 0; for (let i = 0; i < 20; i++) { Guide.tell(again, 'hit'); for (let j = 0; j < 500; j++) { const h = Guide.update(again, w, .01); if (j === 0 && h && h.key === 'hit') n++; } } ok(n === Guide.SAY.hit.times, `撞 20 次說了 ${n} 次`);
+});
+
+test('M24', '聲波走到誰那裡誰才醒，同一隻只算一次；在哪裡出過聲都記得', () => {
+  const m = map(7), at = z => { const w = Rules.create(m); w.shades = []; Object.assign(w, { x: m.cx(z), y: m.fy(z) + 6, z, v: 0, stage: 1 }); return w; }, w = at(300), all = m.lives.filter(q => Math.hypot(q.x - w.x, q.y - w.y, q.z - w.z) < K.SHORT.range * .9), size = () => w.woke.jelly.size + w.woke.weed.size + w.woke.fish.size;
+  ok(all.length > 12, `附近只有 ${all.length} 隻，測不出來`); ok(['jelly', 'weed', 'fish', 'bone'].every(k => m.lives.some(q => q.k === k)), '有一種生物沒有列進去'); const hold = () => { const o = { x: w.x, y: w.y, z: w.z }; return () => Object.assign(w, o); }, back = hold(), seen = []; w.gap = 0; Rules.ping(w, false); const t0 = w.time; let half = -1; for (let i = 0; i < 2 / K.STEP; i++) { Rules.tick(w, { quiet: true }, K.STEP); back(); for (const e of w.events) if (e.name === 'wake') seen.push([e.d, w.time - t0]); w.events.length = 0; if (half < 0 && w.time - t0 > .6) half = size(); }
+  ok(seen.length === all.length, `該醒 ${all.length} 隻，醒了 ${seen.length} 隻`); ok(seen.every(([d, t]) => near(t, d / K.WAVE, .03)), '有的在波走到之前就醒了，或晚了'); ok(half > 0 && half < size(), `走到一半時醒了 ${half} 隻，最後 ${size()} 隻`); const n = size(); w.gap = 0; w.quiet = false; Rules.ping(w, false); for (let i = 0; i < 2 / K.STEP; i++) { Rules.tick(w, { quiet: true }, K.STEP); back(); w.events.length = 0; } ok(size() === n, `同一批叫兩次，從 ${n} 變成 ${size()}`);
+  const q = at(300); q.gap = 0; Rules.ping(q, true); q.z = 320; q.gap = 0; Rules.ping(q, false); q.gap = 0; Rules.ping(q, true, true); ok(q.log.map(e => e.k + e.z).join() === 'long300,short320', `記成 ${q.log.map(e => e.k + e.z)}，開始那一聲不該算`); q.energy = .001; Rules.tick(q, {}, K.STEP); ok(q.log[2] && q.log[2].k === 'empty', '電用完沒有記下來'); return `${all.length} 隻，走到一半醒了 ${half}`;
+});
+test('M25', '成績：越少聲越好，被托起先比；一趟的圖上每一聲都有', () => {
+  const m = map(7), run = (n, rescue = 0) => { const w = Rules.create(m); for (let i = 0; i < n; i++) w.log.push({ k: i % 4 ? 'short' : 'long', z: 40 + i * 1100 / n }); w.count.short = w.log.filter(q => q.k === 'short').length; w.count.long = n - w.count.short; w.count.rescue = rescue; w.time = 397; w.kin = 9; return w; }, best = { sing: 30, rescue: 0, time: 300 };
+  const s = Score.make(run(28), best), t = Score.make(run(31), best), u = Score.make(run(12, 1), best), v = Score.make(run(50), { sing: 20, rescue: 2 }); ok(s.better && s.note.includes('2 聲') && s.keep.sing === 28, `少兩聲：${s.note}`); ok(!t.better && t.note.includes('30 次'), `多一聲：${t.note}`); ok(!u.better, '被托起的反而比較好'); ok(v.better, '被托起比較少，卻沒有算進步'); ok(Score.make(run(9), null).better, '第一次沒有記成最好');
+  const words = [12, 40, 60, 200].map(n => Score.make(run(n), null).word); ok(new Set(words).size === 4, `評語 ${words}`); ok(s.rows.some(q => q[1] === '6:37') && s.woke.find(q => q.k === 'whale').n === 10, '時間或鯨的數目不對');
+  const w = run(28); w.log.push({ k: 'touch', z: 640 }, { k: 'empty', z: 860 }); const g = Score.chart(w), num = c => (g.match(new RegExp(`<(circle|rect|path) class="${c}"`, 'g')) || []).length, xs = [...g.matchAll(/class="s" cx="([\d.]+)" cy="([\d.]+)"/g)].map(q => [+q[1], +q[2]]); ok(num('s') === 21 && num('l') === 7 && num('t') === 1 && num('e') === 1 && num('p') === 5, `圖上短 ${num('s')}、長 ${num('l')}、影 ${num('t')}、托起 ${num('e')}、唱歌 ${num('p')}`); ok(xs.every((q, i) => !i || q[0] > xs[i - 1][0]) && xs[20][1] > xs[0][1] + 30, '沒有由左往右、越走越深'); ok(!/NaN|undefined/.test(g + Score.life(s)), '圖裡有壞掉的數字'); return s.note;
 });
 
 (async () => { for (const q of queue) await runTest(...q); console.log(bad ? `\n規則：${ran} 條，${bad} 條沒過` : `\n規則：${ran} 條全部通過`); process.exit(bad ? 1 : 0); })();

@@ -54,6 +54,8 @@ let onSize = null, qs = [], acc = [], gaps = [], wait = 0, heavy = 0, cur = null
 const inner = () => { Q.w = Math.max(320, Math.round(Q.W * Q.scale / 2) * 2); Q.h = Math.max(180, Math.round(Q.H * Q.scale / 2) * 2); onSize(Q.w, Q.h, Q.W, Q.H); };
 G.resize = () => { const d = Math.min(devicePixelRatio || 1, 2); Q.W = Math.max(2, Math.round(innerWidth * d)); Q.H = Math.max(2, Math.round(innerHeight * d)); R.setSize(Q.W, Q.H, false); inner(); };
 G.onSize = f => { onSize = f; G.resize(); addEventListener('resize', G.resize); };
+/* 存圖：換成指定的大小畫一張，馬上收下來，再換回去 */
+G.shoot = async (W, H, draw) => { const s = Q.scale, old = [Q.W, Q.H]; Q.W = W; Q.H = H; Q.scale = 1; R.setSize(W, H, false); inner(); draw(); const blob = await new Promise((ok, no) => R.domElement.toBlob(b => b ? ok(b) : no(new Error('toBlob')), 'image/png')); [Q.W, Q.H] = old; Q.scale = s; G.resize(); wait = 14; return blob; };
 G.beginGpu = () => { if (timer && qs.length < 6) { cur = gl.createQuery(); gl.beginQuery(timer.TIME_ELAPSED_EXT, cur); } };
 G.endGpu = () => { if (cur) { gl.endQuery(timer.TIME_ELAPSED_EXT); qs.push(cur); cur = null; } };
 const setScale = v => { v = Math.round(clamp(v, Q.lo, Q.hi) * 100) / 100; if (Math.abs(v - Q.scale) < .03) return; Q.scale = v; inner(); wait = 14; };
