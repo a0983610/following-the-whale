@@ -39,6 +39,14 @@ let guide = Guide.create(), shown = '', beat = 0;      // 說什麼由 guide.js 
 function hints(w, dt) {
   const h = Guide.update(guide, w, dt), k = h ? h.text : ''; if (h && k !== shown) { $('hint').innerHTML = '<span>' + k + '</span>'; shown = k; } if (!h) shown = ''; show('hint', !!h); $('hint').classList.toggle('done', !!h && h.done); beat = h && h.key === 'cost' ? beat + dt : 0;
 }
+/* 長短記號：上面是牠唱的、下面是你唱的。短是點、長是條；按住的時候看著它從點變成條 */
+let drawn = '';
+function marks(w) {
+  const d = w.duet, on = w.state === 'duet' && d.phase !== 'come' && !(d.won && d.wt > 2.6); $('duet').classList.toggle('on', !!on); if (!on) { if (w.state !== 'duet') drawn = ''; return; }
+  const kind = q => q ? 'l' : 's', keep = d.phase === 'sing' || d.won || d.tries >= 2, his = d.song.map((q, i) => `<i class="${kind(q)}${keep && (d.phase !== 'sing' || i < d.i) ? ' on' : ''}${d.phase === 'sing' && i === d.i - 1 && d.on > 0 ? ' now' : ''}"></i>`).join('');
+  const mine = d.phase === 'sing' ? '' : d.heard.map(q => `<i class="${kind(q)} on"></i>`).join('') + (d.phase === 'listen' ? (w.hold >= 0 ? '<i class="grow on"></i>' : '') + '<i class="s"></i>'.repeat(Math.max(0, d.song.length - d.heard.length - (w.hold >= 0 ? 1 : 0))) : ''), html = `<div class="his">${his}</div><div class="mine">${mine}</div>`;
+  if (html !== drawn) { $('duet').innerHTML = drawn = html; } $('duet').className = 'on ' + d.phase; $('duet').style.setProperty('--g', clamp(w.hold / K.HOLD));
+}
 function mute() { Sound.setMuted(!Sound.muted); label(); }
 const label = () => { $('mute').textContent = Sound.muted ? '聲音：關' : '聲音：開'; };
 const BEST = 'xunjing.best', store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 不能存就算了 */ } } };
@@ -71,7 +79,9 @@ function react(w) {
       Sound.play('ping', { long: e.long, echo }); kick = e.long ? 1.6 : 1; G.flash = e.long ? -1 : -.7;
     } else if (e.name === 'sing' || e.name === 'answer') { const h = w.whale, d = Math.hypot(h.x - w.x, h.y - w.y, h.z - w.z), p = side(h.x, h.y, h.z); Sound.play(e.name, { pan: p, near: clamp(1 - d / 80) }); glint(p); }
     else if (e.name === 'wisp') { Sound.play('wisp', { n: wispN++ }); G.flash = .9; } else if (e.name === 'hit') { Sound.play('hit', { hard: e.hard }); shake = .5 + e.hard; }
-    else if (e.name === 'end') { Sound.play('end'); }
+    else if (e.name === 'note') { const h = w.whale; Sound.play('note', { long: e.long, whale: e.whale, pan: e.whale ? side(h.x, h.y, h.z) * .6 : 0 }); if (e.whale) kick = Math.max(kick, .5); else { kick = e.long ? 1.4 : .9; G.flash = e.long ? .8 : .5; } }
+    else if (e.name === 'yes') { Sound.play('yes'); G.flash = 1; } else if (e.name === 'wave') kick = Math.max(kick, .9);
+    else if (e.name === 'end') { if (!e.sung) Sound.play('end'); }
     else { Sound.play(e.name); if (e.name === 'touch') shake = 1.2; if (e.name === 'rescued') G.placed = false; }
   }
   w.events.length = 0;
@@ -80,15 +90,19 @@ function react(w) {
 const glint = p => { const e = $(p < 0 ? 'left' : 'rightG'); e.style.setProperty('--a', .25 + .6 * Math.abs(p)); e.classList.remove('go'); void e.offsetWidth; e.classList.add('go'); };
 
 /* ---------- 鏡頭 ---------- */
-let cy = 0, cp = 0, dist = 9.6; const off = new V3(), from = new V3(), aim = new V3(), tp = new V3(), ta = new V3();
+let cy = 0, cp = 0, dist = 9.6, duoV = 0, duoW = 0; const df = new V3(), da = new V3(), off = new V3(), from = new V3(), aim = new V3(), tp = new V3(), ta = new V3();
 function camera(w, dt) {
   if (!G.placed) { cy = w.yaw; cp = w.pitch; dist = 9.6; }
   cy = damp(cy, w.yaw, 3.4, dt); cp = damp(cp, w.pitch, 2.6, dt); const cs = Math.cos(cp * .7), dx = Math.sin(cy) * cs, dy = Math.sin(cp * .7), dz = Math.cos(cy) * cs;
   // 從船往後退，退到快碰到岩石為止
   let D = 2.4; for (; D < 9.8; D += .4) { const k = D / 9.8; if (map.hit(w.x - dx * D, w.y - dy * D + 2.5 * k, w.z - dz * D, .55)) break; } dist = damp(dist, clamp(D - .4, 6.4, 9.6), D < dist ? 7 : 1.6, dt); const k = dist / 9.6;
   from.set(w.x - dx * dist, w.y - dy * dist + 2.5 * k, w.z - dz * dist); aim.set(w.x + dx * 10, w.y + dy * 10 + 1.5, w.z + dz * 10);
+  if (w.duet) {
+    const s = Rules.stage(map), won = w.duet.won ? smooth(.6, 7, w.duet.wt) : 0; duoV = Math.min(1, duoV + dt / 3.6); duoW = damp(duoW, won, 1.6, dt); const a = s.yaw + .16 * Math.sin(time * .11) * (1 - duoW) + duoW * (.38 + (w.duet.wt || 0) * .016), D = mix(11.5, 23, duoW), fx = Math.sin(a), fz = Math.cos(a), px = mouse.on ? clamp(mouse.x / innerWidth, -.5, .5) : 0, py = mouse.on ? clamp(mouse.y / innerHeight, -.5, .5) : 0;
+    df.set(s.x - fx * D, s.y + mix(3.0, 9.2, duoW), s.z - fz * D); da.set(s.x + fx * mix(9, 2, duoW) - fz * px * 5, s.y + mix(1.5, 1.6, duoW) - py * 3, s.z + fz * mix(9, 2, duoW) + fx * px * 5); const u = smooth(0, 1, duoV); from.lerp(df, u); aim.lerp(da, u);
+  } else duoV = duoW = 0;
   { tmp.copy(from).add(off); const n = map.hit(tmp.x, tmp.y, tmp.z, .9); if (n) off.addScaledVector(look.set(n.nx, n.ny * .6, n.nz), 5 * dt); else off.multiplyScalar(Math.exp(-dt * .7)); if (!G.placed) off.set(0, 0, 0); if (off.length() > 3) off.setLength(3); from.add(off); }      // 鏡頭碰到岩石就被推開
-  if (w.state === 'empty') { const u = smooth(0, 5, w.st); from.y += 2.2 * u; from.addScaledVector(tmp.set(-dz, 0, dx), 5 * u); aim.lerp(tmp.set(w.x, w.y - .5, w.z), u * .8); } if (w.state === 'end') { const u = smooth(0, 6, w.st); aim.lerp(tmp.set(w.whale.x, w.whale.y - 3, w.whale.z), u * .55); }
+  if (w.state === 'empty') { const u = smooth(0, 5, w.st); from.y += 2.2 * u; from.addScaledVector(tmp.set(-dz, 0, dx), 5 * u); aim.lerp(tmp.set(w.x, w.y - .5, w.z), u * .8); } if (w.state === 'end' && !w.duet) { const u = smooth(0, 6, w.st); aim.lerp(tmp.set(w.whale.x, w.whale.y - 3, w.whale.z), u * .55); }
   // 標題：從側後方看，鯨就在旁邊，只是還看不見
   const s = map.start, X = map.cx(s.z), Y = map.fy(s.z) + s.h, sw = Math.sin(time * .13) * .5; tp.set(X - 9.5 + sw, Y + .9, s.z - 9); ta.set(X + 3.4, Y + 2.0, s.z + 5);
   const v = smooth(0, 1, view); cam.position.lerpVectors(tp, from, v); look.lerpVectors(ta, aim, v);
@@ -101,27 +115,27 @@ const WM = new T.Matrix4(), RM = new T.Matrix4(), zero = new V3(); let hold = 0;
 function uniforms(w, dt) {
   U.time.value = time; U.snowT.value += dt * (1 - w.dread) ** 2 * (w.quiet ? .7 : 1); U.night.value = Rules.night(w); U.self.value = mode === 'title' ? 0 : damp(U.self.value, 1, .5, dt); U.dread.value = w.dread;
   const p = w.pulses.slice(-G.NP).reverse(); for (let i = 0; i < G.NP; i++) { const q = p[i]; if (q) { U.pulse.value[i].set(q.x, q.y, q.z, Math.max(.01, (w.time - q.t) * K.WAVE)); U.pz.value[i].set(q.range, q.power, 0, 0); } else U.pulse.value[i].w = -1; }      // 最新的排第一個，海雪和扭曲都看它
-  const h = w.whale; RM.makeRotationFromEuler(new T.Euler(-h.pitch, h.yaw, -.16 + .12 * Math.sin(time * .23), 'YXZ')); WM.copy(RM).setPosition(h.x, h.y, h.z); U.whale.value.copy(WM); U.glowP.value.set(h.x, h.y - 1, h.z, h.glow); U.wl.value = w.state === 'empty' ? .3 : 1;
+  const h = w.whale; RM.makeRotationFromEuler(new T.Euler(-h.pitch, h.yaw, (w.duet ? .05 : -.16) + .12 * Math.sin(time * .23) + h.roll, 'YXZ')); WM.copy(RM).setPosition(h.x, h.y, h.z); U.whale.value.copy(WM); U.glowP.value.set(h.x, h.y - 1, h.z, h.glow); U.wl.value = w.state === 'empty' ? .3 : 1; U.joyA.value = w.joy; if (w.duet) { const s = Rules.stage(map); U.joy.value.set(s.x, s.y, s.z, Math.max(0, (w.duet.wt - .1) * 9)); }
   U.eye.value.copy(cam.position); U.snap.value = Math.round(cam.position.z / 2) * 2;
-  const c = comp.uniforms, q = p[0], age = q ? w.time - q.t : 9; if (age < 1.1) { tmp.set(q.x, q.y, q.z).project(cam); c.shock.value.set(tmp.x * .5 + .5, tmp.y * .5 + .5, age * 1.15 + .02, (q.long ? .060 : .040) * smooth(1.1, .1, age)); } else c.shock.value.w = 0;
+  const c = comp.uniforms, q = p[0], age = q ? w.time - q.t : 9; if (age < 1.1) { tmp.set(q.x, q.y, q.z).project(cam); c.shock.value.set(tmp.x * .5 + .5, tmp.y * .5 + .5, age * 1.15 + .02, (q.long ? .060 : .040) * (w.duet ? .3 : 1) * smooth(1.1, .1, age)); } else c.shock.value.w = 0;
   black = damp(black, blackTo, blackTo ? 6 : 2.2, dt); if (w.state === 'empty') black = Math.max(black, smooth(K.E_DARK + K.E_RISE, K.E_DARK + K.E_RISE + K.E_FADE * .9, w.st)); c.fade.value = 1 - black; c.gain.value = gain * (1 + .35 * U.night.value); c.calm.value = damp(c.calm.value, Math.max(w.quiet ? 1 : 0, w.dread * .8), 2, dt);
 }
 function draw() {
   R.setRenderTarget(rtS); R.clear(); R.render(G.scene, cam); const b = bloom.run(rtS, .35, 1.2), u = comp.uniforms; u.t.value = rtS.texture; u.b.value = b; G.blit(comp, rtC); fin.uniforms.t.value = rtC.texture; fin.uniforms.time.value = time; G.blit(fin);
 }
 function hud(w, dt) {
-  { const top = map.fy(map.start.z) + map.start.h, deep = y => Math.round(240 + (top - y) * 9); $('depth').textContent = deep(w.y); $('left2').textContent = Math.max(0, deep(map.fy(map.end) + 5) - deep(w.y)); } hold = w.hold > .09 ? clamp(w.hold / K.HOLD) : 0; const a = $('aim'), on = mouse.on || hold > 0; a.style.transform = `translate(${mouse.on ? mouse.x : 0}px,${mouse.on ? mouse.y : 0}px)`; a.style.opacity = on && w.state === 'run' ? (hold ? 1 : .38) : 0; a.style.setProperty('--h', hold); a.classList.toggle('full', hold >= 1); hints(w, dt);
+  { const top = map.fy(map.start.z) + map.start.h, deep = y => Math.round(240 + (top - y) * 9); $('depth').textContent = deep(w.y); $('left2').textContent = Math.max(0, deep(map.fy(map.end) + 5) - deep(w.y)); } hold = w.hold > .09 ? clamp(w.hold / K.HOLD) : 0; const a = $('aim'), on = mouse.on || hold > 0; a.style.transform = `translate(${mouse.on ? mouse.x : 0}px,${mouse.on ? mouse.y : 0}px)`; a.style.opacity = on && (w.state === 'run' || (w.state === 'duet' && hold)) ? (hold ? 1 : .38) : 0; a.style.setProperty('--h', hold); a.classList.toggle('full', hold >= 1); hints(w, dt); marks(w); $('hud').classList.toggle('singing', !!w.duet);
 }
 function step(raw) {
   const dt = Math.min(raw * api.rate, .1), w = world; time += dt;
   if (mode === 'run' || mode === 'title') { const inp = api.input || (api.auto && mode === 'run' ? (api.pilot = api.pilot || Pilot.make('會玩', 1)) : null); if (!api.manual) { if (inp && inp.drive) { w.acc += dt; while (w.acc >= K.STEP) { w.acc -= K.STEP; Rules.tick(w, inp.drive(w, K.STEP), K.STEP); } } else Rules.advance(w, inp || read(), dt); } react(w); }
   if (early && mode === 'title' && black <= .5) begin();
-  if (mode === 'run') { view = Math.min(1, view + dt / 3.4); hud(w, dt); if (w.state === 'end' && w.st > 4.5 && !ended) finish(w); }
+  if (mode === 'run') { view = Math.min(1, view + dt / 3.4); hud(w, dt); if (w.state === 'end' && w.st > (w.duet ? .5 : 4.5) && !ended) finish(w); }
   render(dt);
 }
 function render(dt) {
-  const w = world; G.flash = damp(G.flash, 0, 2.6, dt); if (beat) G.flash = .55 * Math.sin(beat * 4.2); camera(w, dt); G.updateSub(w, time, dt); G.updateLife(w, dt); uniforms(w, dt); for (const n in G.parts) if (n !== 'shade') for (const m of G.parts[n]) m.visible = !G.hidden[n]; draw();
-  Sound.update({ speed: w.v / K.SPEED, quiet: w.quiet, dread: w.dread, charge: hold, scrape: w.scrape > 0 && w.state === 'run', deep: clamp(w.z / map.L), hush: mode === 'title' ? .35 : black * .7, alive: w.state !== 'empty' && mode !== 'title' });
+  const w = world; G.flash = damp(G.flash, 0, 2.6, dt); if (beat) G.flash = .55 * Math.sin(beat * 4.2); if (w.joy) G.flash = Math.max(G.flash, w.joy * (1 + .15 * Math.sin(time * 1.7))); camera(w, dt); G.updateSub(w, time, dt); G.updateLife(w, dt); uniforms(w, dt); for (const n in G.parts) if (n !== 'shade') for (const m of G.parts[n]) m.visible = !G.hidden[n]; draw();
+  Sound.update({ speed: w.v / K.SPEED, quiet: w.quiet, dread: w.dread, charge: hold, scrape: w.scrape > 0 && w.state === 'run', deep: clamp(w.z / map.L), hush: mode === 'title' ? .35 : w.duet ? .45 : black * .7, alive: w.state !== 'empty' && mode !== 'title' });
 }
 function frame(now) {
   requestAnimationFrame(frame); const raw = Math.max(0, (now - last) / 1000); last = now; if (mode === 'load' || (mode === 'pause' && !api.manual)) return;
@@ -143,10 +157,15 @@ const api = window.__game = {
   get world() { return world; }, get map() { return map; }, get mode() { return mode; }, get time() { return time; }, quality: G.quality, hidden: G.hidden, renderer: R, camera: cam, cpu: 0, bar: [], bootMs: 0, auto: false, manual: false, input: null, keepOnBlur: false, onFrame: null, pilot: null, rate: 1,
   /* o：z、u、h、yaw、energy、quiet（已經靜默幾秒）、wave（聲波發出多久了）、long、shade {dz,du,dh,state}、dread、glow */
   jump(o = {}) {
-    const w = world = Rules.create(map, { energy: o.energy }); w.z = o.z ?? 120; w.x = map.cx(w.z) + (o.u || 0); w.y = map.fy(w.z) + (o.h ?? 5.5); w.yaw = Math.atan(map.bendAt(w.z)) + (o.yaw || 0); w.pitch = Math.atan(map.dropAt(w.z)); w.v = o.quiet ? K.SPEED_QUIET : K.SPEED; w.time = 100; w.whale.z = w.z + (o.whale ?? K.W_AHEAD); w.whale.yaw = Math.atan(map.bendAt(w.whale.z)); Rules.whaleAt(w); w.whale.glow = o.glow || 0;
+    const w = world = Rules.create(map, { energy: o.energy }); w.z = o.z ?? 120; w.x = map.cx(w.z) + (o.u || 0); w.y = map.fy(w.z) + (o.h ?? 5.5); w.yaw = Math.atan(map.bendAt(w.z)) + (o.yaw || 0); w.pitch = Math.atan(map.dropAt(w.z)); w.v = o.quiet ? K.SPEED_QUIET : K.SPEED; w.time = 100; w.whale.s = w.z + (o.whale ?? K.W_AHEAD); w.whale.yaw = Math.atan(map.bendAt(w.whale.s)); Rules.whaleAt(w); w.whale.glow = o.glow || 0;
     if (o.quiet) { w.quiet = true; w.quietT = o.quiet; } if (o.wave !== undefined) w.pulses.push({ x: w.x, y: w.y, z: w.z, t: w.time - o.wave, range: (o.long ? K.LONG : K.SHORT).range, loud: 0, power: 1, long: !!o.long, told: [] });
     if (o.shade) { const s = o.shade, z = w.z + s.dz; w.shades = [Object.assign(Rules.shade(map.cx(z) + (s.du || 0), map.fy(z) + (s.dh || 5.5), z, true), { state: s.state || 'idle', heard: { x: w.x, y: w.y, z: w.z } })]; } else if (o.shade === null) w.shades = []; w.dread = o.dread || 0;
     mode = 'run'; view = 1; black = 0; blackTo = 0; ended = false; shown = ''; api.pilot = null; for (const s of ['title', 'end', 'pause']) show(s, false); show('hud', true); G.placed = false; document.body.classList.add('playing');
+  },
+  /* 直接跳到對唱：phase 是 listen（換你唱）、yes（唱對了多久：wt） */
+  sing(o = {}) {
+    api.jump({ z: map.end - 1, energy: o.energy, shade: null }); const w = world, s = Rules.stage(map); w.wisps = []; Rules.startDuet(w); w.x = s.x; w.y = s.y; w.z = s.z; w.yaw = s.yaw; w.v = 0; w.vel = { x: 0, y: 0, z: 0 }; const d = w.duet; d.tries = o.tries || 0; if (o.phase) { d.phase = o.phase; d.i = d.song.length; } duoV = 1; duoW = 0;
+    if (o.wt) { d.won = true; d.phase = 'yes'; d.heard = d.song.slice(); w.joy = clamp(o.wt / 2.5); d.wt = o.wt; duoW = smooth(.6, 7, o.wt); for (const t of [.05, 1.7, 3.6, 5.8, 8.2]) if (o.wt > t) w.pulses.push({ x: s.x, y: s.y + 3, z: s.z + 12, t: w.time - (o.wt - t), range: 95, loud: 0, power: 1.1, long: true, told: [] }); }
   },
   get guide() { return guide; }, hush() { guide.off = true; }, teach() { guide = Guide.create(); }, toTitle, begin, draw: (dt = 0) => render(dt),
   /* 讀畫面：把現在這一格畫好，回傳一塊區域的平均亮度（0～255） */

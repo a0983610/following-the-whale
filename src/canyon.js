@@ -14,7 +14,7 @@ const { clamp, mix, smooth, rng, noise, tap } = Core, { sin, cos, abs, hypot, ma
 const SEG = [
   { name: '起點', len: 50, hw: 15, bend: .35, wisp: .02, rock: 0, shade: 0 },
   { name: '峽谷', len: 300, hw: 8.5, bend: 1, wisp: .11, rock: .09, shade: 1 },
-  { name: '盡頭', len: 50, hw: 14, bend: .4, wisp: 0, rock: 0, shade: 0 },
+  { name: '深潭', len: 90, hw: 22, bend: .25, wisp: 0, rock: 0, shade: 0, song: [false, true] },      // 路變寬，鯨停下來等你唱一句：false 短、true 長
 ];
 const CEIL = 10.5;                    // 潛水艇最高只能離谷底這麼高：岩壁比這高，翻不出去
 const HU = 60, BACK = 40, AHEAD = 90; // 格子左右多寬、起點往後和終點往前多做幾公尺
@@ -56,7 +56,7 @@ function make(seed, o = {}) {
     return fy(z) + (H[k] + (H[k + 1] - H[k]) * f) * (1 - g) + (H[k + nu] + (H[k + nu + 1] - H[k + nu]) * f) * g;
   };
 
-  const map = { seed, L, seg, at, cx, fy, hw, bendAt, dropAt, height, CEIL, HU, res, nu, nz, z0, H, CX, FY, HW, rocks: [], wisps: [], shades: [], schools: [], jellies: [], start: { z: 8, h: 6 }, end: L - 26 };
+  const map = { seed, L, seg, at, cx, fy, hw, bendAt, dropAt, height, CEIL, HU, res, nu, nz, z0, H, CX, FY, HW, rocks: [], wisps: [], shades: [], schools: [], jellies: [], start: { z: 8, h: 6 }, end: L - 56, song: SEG[SEG.length - 1].song };
 
   /* ---------- 岩柱：一根線段加一圈一圈的半徑。直的、斜的、橫跨兩壁的都是同一種東西 ---------- */
   /* 潛水艇高度的岩壁真正在哪 */
@@ -111,9 +111,11 @@ function make(seed, o = {}) {
     }
     for (let z = 4; z < L + 40; z += 11 + r() * 13) map.jellies.push({ u: (r() * 2 - 1) * hw(z) * 1.1, h: 9 + r() * 11, z, s: .55 + r() * 1.1, hue: r(), k: r() });
   }
+  /* 深潭：水母在後面和兩側圍半圈，不擋在鏡頭、船和鯨中間；上面一群魚 */
+  function pool() { const z = map.end + 8; map.jellies = map.jellies.filter(q => q.z < map.end - 34 || q.z > z + 46); for (let i = 0; i < 15; i++) { const a = -.25 + i / 14 * (PI + .5) + (r() - .5) * .2, d = 24 + r() * 9, Z = z + sin(a) * d * 1.15, u = cos(a) * d; map.jellies.push({ u: cx(z) + u - cx(Z), h: (abs(u) > 17 ? 21 : 9) + r() * 9, z: Z, s: .5 + r() * .9, hue: r(), k: r() }); } map.schools.push({ x: cx(z), y: fy(z) + 15, z: z + 4 }); }
   /* 分段算，載入時才有進度；node 直接一次做完 */
   map.steps = []; for (let j = 0; j < nz; j += 200) map.steps.push(() => { for (let k = j; k < min(nz, j + 200); k++) row(k); });
-  map.steps.push(rocks, things);
+  map.steps.push(rocks, things, pool);
   if (!o.lazy) { for (const f of map.steps) f(); map.steps = null; }
   return map;
 }

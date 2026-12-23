@@ -7,7 +7,7 @@ function loadPlaywright() {
   console.error('找不到 Playwright，找過：\n  ' + tried.join('\n  ')); process.exit(2);
 }
 const FPS = 55, BOOT = 6000, HITCH = 100;                // 及格線：平均至少幾 fps、開場最多幾毫秒、發出聲波時最久那格幾毫秒
-const SEG = [['標題', '__game.toTitle()'], ['下潛', '__game.jump({z:55})'], ['峽谷', '__game.jump({z:150})'], ['遇到影', '__game.jump({z:215})'], ['盡頭', '__game.jump({z:330})']];
+const SEG = [['標題', '__game.toTitle()'], ['下潛', '__game.jump({z:55})'], ['峽谷', '__game.jump({z:150})'], ['遇到影', '__game.jump({z:215})'], ['盡頭', '__game.jump({z:320})'], ['唱對了', '__game.sing({wt:1})']];
 let bad = 0; const say = (id, good, t) => { if (!good) bad++; console.log(`${good ? '✔' : '✘'} ${id} ${t}`); };
 
 (async () => {

@@ -1,6 +1,6 @@
 // e2e 測試：Playwright 用 file:// 開 index.html，按真的鍵盤滑鼠。跑法：node tests/e2e.cjs [E3 E9 …]，全部約 25 秒
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
-// 五頁同時跑；速度不在這裡量（那是 perf.cjs，要單獨跑）
+// 六頁同時跑；速度不在這裡量（那是 perf.cjs，要單獨跑）
 'use strict';
 const path = require('path'), HTML = 'file:///' + (process.env.GAME || path.join(__dirname, '../index.html')).replace(/\\/g, '/') + '?map=7&scale=.6', only = process.argv.slice(2).map(s => s.toUpperCase());      // 固定同一張圖、鎖住解析度，才能重現
 /* Playwright 不另外裝，用這台電腦上已經有的（D010） */
@@ -104,12 +104,21 @@ async function lessons(p) {
     const box = await p.evaluate(() => { const s = document.querySelector('#hint span'), c = getComputedStyle(s); return { size: parseFloat(c.fontSize), bg: c.backgroundImage }; }); ok(box.size >= 20 && /gradient/.test(box.bg), `字 ${box.size}px、墊底 ${box.bg.slice(0, 20)}`); await p.mouse.down(); await play(p, .08); await p.mouse.up(); await has('暖光'); return `字 ${box.size.toFixed(0)}px`;
   });
 }
+/* ---------- 第六頁：對唱 ---------- */
+async function song(p) {
+  await test('E18', '對唱：真的滑鼠唱，唱錯可以再來，唱對整座深潭亮起來', async () => {
+    const at = (ph, ms) => until(p, ph => __game.world.duet && __game.world.duet.phase === ph, ph, ms || 20000), rate = r => p.evaluate(r => { __game.rate = r; }, r), hold = async s => { await p.mouse.down(); await play(p, s); await p.mouse.up(); await play(p, .35); }, lum = () => p.evaluate(() => { const q = __game.read(); return q.r + q.g + q.b; }), marks = c => p.evaluate(c => [...document.querySelectorAll(`#duet .${c} i.on`)].map(e => e.className[0]).join(''), c);
+    await p.evaluate(() => { __game.jump({ z: __game.map.end - 4, energy: 50, shade: null }); __game.manual = false; }); await p.mouse.move(640, 360); await rate(3); await at('come'); const dark = await lum(); await at('sing'); await until(p, () => document.querySelectorAll('#duet .his i.on').length === 2, null, 12000); ok(await marks('his') === 'sl', `牠唱的記號是 ${await marks('his')}`); await at('listen'); await rate(1);
+    const e0 = await p.evaluate(() => __game.world.energy); await hold(.7); ok(await marks('mine') === 'l', '按住唱的沒有變成長的記號'); await hold(.07); await at('no', 4000); ok(await p.evaluate(e => __game.world.energy === e && __game.world.count.short + __game.world.count.long === 0, e0), '唱錯扣了電，或算進成績'); await rate(3); await at('sing'); await at('listen'); await rate(1); await hold(.07); await hold(.7); await at('yes', 4000); await rate(2); await until(p, () => __game.world.duet.wt > 4.5, null, 8000); await rate(1);
+    const r = await p.evaluate(() => ({ e: __game.world.energy, snd: Sound.played.yes })), light = await lum(), glow = await p.evaluate(() => { const w = __game.world, P = w.pulses, g = w.whale.glow; w.pulses = []; w.whale.glow = 0; const q = __game.read(0, 0, 1, .3); w.pulses = P; w.whale.glow = g; return q.g + q.b; }); ok(glow > 60, `拿掉聲波之後潭底只有 ${glow.toFixed(0)}，深潭自己沒有亮`); ok(light > dark * 2.2, `深潭只從 ${dark.toFixed(0)} 亮到 ${light.toFixed(0)}`); ok(r.e > e0 + 20 && r.snd === 1, `電 ${e0.toFixed(0)}→${r.e.toFixed(0)}`); return `亮度 ${dark.toFixed(0)}→${light.toFixed(0)}、潭底自己亮 ${glow.toFixed(0)}、電 ${e0.toFixed(0)}→${r.e.toFixed(0)}`;
+  });
+}
 /* ---------- 第四頁：整趟 ---------- */
 async function journey(p) {
   await test('E10', '電用完：全黑、被鯨托起來、回到起點可以繼續玩', async () => {
     await p.evaluate(() => { __game.jump({ z: 200, energy: .2, shade: null }); __game.manual = false; __game.rate = 2; }); await until(p, () => __game.world.state === 'empty', null, 5000); await until(p, () => __game.world.whale.free && __game.world.whale.glow > .9, null, 6000); ok(await p.evaluate(() => Math.abs(__game.world.whale.y - __game.world.y) < 26), '鯨不在下面'); await until(p, () => __game.world.state === 'run' && __game.world.count.rescue === 1, null, 9000); const z = await p.evaluate(() => __game.world.z); ok(z < 40, `回到 z ${z.toFixed(0)}`); await play(p, 3); ok(await p.evaluate(() => __game.world.z) > z + 7, '回來之後開不動'); const lum = await p.evaluate(() => { const q = __game.read(.4, .2, .2, .3); return q.r; }); ok(lum > 8, `畫面沒有亮回來：${lum.toFixed(1)}`);
   });
-  await test('E9', '自動駕駛從標題走到底，出現成績，可以再潛一次', async () => {
+  await test('E9', '自動駕駛從標題走到底、唱完一句，出現成績，可以再潛一次', async () => {
     await p.evaluate(() => { __game.rate = 1; __game.toTitle(); }); await p.waitForTimeout(400); await p.mouse.click(640, 300); await until(p, () => __game.mode === 'run', null, 4000); await p.evaluate(() => { __game.auto = true; __game.pilot = Pilot.make('會玩', 1); __game.rate = 5; }); await until(p, () => __game.world.state === 'end', null, 60000); await until(p, () => document.getElementById('end').classList.contains('on'), null, 15000);
     const r = await p.evaluate(() => ({ t: [...document.querySelectorAll('#stats dt, #stats dd')].map(e => e.textContent).join(' '), c: __game.world.count })); ok(r.t.includes(`${r.c.short + r.c.long} 次`), `成績寫 ${r.t}`); await p.evaluate(() => { __game.auto = false; __game.rate = 1; }); await p.click('#again'); await until(p, () => __game.mode === 'title' && __game.world.state === 'wait', null, 15000); await p.waitForTimeout(500); await p.mouse.click(640, 300); await until(p, () => __game.mode === 'run', null, 6000); return r.t;
   });
@@ -117,6 +126,6 @@ async function journey(p) {
 
 (async () => {
   const b = await loadPlaywright().chromium.launch({ args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] }), t0 = Date.now();      // 真顯卡；headless 預設是軟體算圖
-  try { await Promise.all([[controls, '方向頁', 'E2 E3'], [actions, '動作頁', 'E4 E6 E11 E13 E14'], [pictures, '畫面頁', 'E5 E5B E7 E8 E15 E17'], [lessons, '教學頁', 'E16'], [journey, '整趟頁', 'E9 E10']].filter(q => !only.length || q[2].split(' ').some(id => only.includes(id))).map(async ([f, tag]) => f(await open(b, tag)))); await test('E1', '雙擊打得開，沒有錯誤、沒有對外連網', async () => { ok(!problems.length, problems.slice(0, 5).join('\n')); }); } finally { await b.close(); }
+  try { await Promise.all([[controls, '方向頁', 'E2 E3'], [actions, '動作頁', 'E4 E6 E11 E13 E14'], [pictures, '畫面頁', 'E5 E5B E7 E8 E15 E17'], [lessons, '教學頁', 'E16'], [song, '對唱頁', 'E18'], [journey, '整趟頁', 'E9 E10']].filter(q => !only.length || q[2].split(' ').some(id => only.includes(id))).map(async ([f, tag]) => f(await open(b, tag)))); await test('E1', '雙擊打得開，沒有錯誤、沒有對外連網', async () => { ok(!problems.length, problems.slice(0, 5).join('\n')); }); } finally { await b.close(); }
   const bad = results.filter(r => !r).length; console.log(`\ne2e：${results.length} 條，${bad ? bad + ' 條沒過' : '全部通過'}（${((Date.now() - t0) / 1000).toFixed(0)} 秒）`); process.exit(bad ? 1 : 0);
 })().catch(e => { console.error('測試自己壞了：', e); process.exit(2); });

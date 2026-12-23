@@ -29,6 +29,19 @@ const VOICE = {
   /* 鯨歌：長長的滑音；遠的比較悶 */
   sing(t, o) { const n = o.near, c = [147, 156, 175, 208, 262, 294, 277, 233, 185, 165], k = .16 + .20 * n, lp = 350 + 900 * n; tone(t, { f: c, g: k, a: .9, d: 2.7, pan: o.pan, wet: 1.4, lp }); tone(t, { f: c.map(x => x * 2.005), g: k * .22, a: 1.1, d: 2.2, pan: o.pan, wet: 1.2, lp: lp * 1.6 }); tone(t + .1, { f: c.map(x => x * .5), g: k * .5, a: .8, d: 3, pan: o.pan, wet: .9, lp }); },
   answer(t, o) { const n = o.near, c = [196, 220, 262, 330, 349, 349, 330, 294], k = .20 + .22 * n, lp = 450 + 1100 * n; tone(t, { f: c, g: k, a: .4, d: 2.4, pan: o.pan, wet: 1.4, lp }); tone(t, { f: c.map(x => x * 1.5), g: k * .20, a: .6, d: 2, pan: o.pan, wet: 1.3, lp: lp * 1.6 }); tone(t, { f: c.map(x => x * .5), g: k * .55, a: .4, d: 2.7, pan: o.pan, wet: .9, lp }); },
+  /* 對唱的兩個音：你的是船的聲音，牠的低八度、像用身體在唱 */
+  note(t, o) {
+    if (!o.whale) return VOICE.ping(t, { long: o.long }); const f = o.long ? 116.5 : 174.6, d = o.long ? 1.7 : .55, a = o.long ? .22 : .06, c = o.long ? [.94, 1, 1, 1.01, 1, .985] : [.9, 1, 1, .97];
+    for (const [r, g, lp] of [[1, .34, 900], [2, .15, 1400], [3, .055, 2200], [.5, .16, 400]]) tone(t, { f: c.map(x => x * f * r), g, a, d, pan: o.pan, wet: 1.1, lp }); },
+  no(t) { tone(t, { f: [147, 156, 139, 131], g: .16, a: .15, d: .9, wet: 1.1, lp: 700 }); tone(t, { f: [294, 312, 278, 262], g: .04, a: .15, d: .8, wet: 1, lp: 1200 }); },
+  duet(t) { VOICE.answer(t, { near: .9, pan: .2 }); },
+  /* 唱對了：兩個音疊成一個和弦，從低到高一層一層打開 */
+  yes(t) {
+    tone(t, { f: 52, f1: 29, g: .55, a: .03, d: 2.6 }); burst(t, { type: 'lowpass', f: 240, f1: 1800, g: .10, a: 1.6, d: 3.4, wet: 1 });
+    [[0, .35], [.42, 2.8]].forEach(([w, d], i) => { for (const [r, g] of [[1, .22], [2, .09], [.5, .15]]) tone(t + w, { f: [.96, 1, 1, 1].map(x => x * (i ? 233 : 349) * r), g, a: i ? .2 : .05, d, wet: 1.3, lp: 1700, pan: -.2 }); });
+    [[58.3, .20], [87.3, .12], [116.5, .12], [146.8, .09], [174.6, .085], [233.1, .075], [293.7, .06], [349.2, .05], [440, .032], [587.3, .02]].forEach(([f, g], i) => { tone(t + .9 + i * .34, { f, g, a: 1.9, d: 7.5 - i * .25, wet: 1.2, pan: (i % 2 ? 1 : -1) * i * .07 }); tone(t + .9 + i * .34, { f: f * 1.004, g: g * .6, a: 2.2, d: 7, wet: 1.2, pan: (i % 2 ? -1 : 1) * i * .06 }); });
+    const S = [932, 1047, 1175, 1397, 1568, 1865]; for (let i = 0; i < 22; i++) tone(t + 1.6 + i * .42 + Math.random() * .2, { f: S[Math.random() * 6 | 0], g: .016 + Math.random() * .016, a: .008, d: 1.1 + Math.random(), wet: 1.2, pan: Math.random() * 1.6 - .8 });
+    VOICE.answer(t + 3.4, { near: .9, pan: .5 }); VOICE.sing(t + 6.6, { near: .8, pan: -.5 }); },
   wisp(t, o) { const f = [523, 587, 698, 784, 880, 1047][o.n % 6]; tone(t, { f, g: .055, a: .006, d: .6, wet: .9 }); tone(t, { f: f * 2.76, g: .012, a: .004, d: .25, wet: .7 }); },
   hit(t, o) { const h = .5 + .5 * o.hard; tone(t, { f: 95, f1: 34, g: .6 * h, a: .004, d: .4 }); burst(t, { type: 'lowpass', f: 1500, f1: 160, g: .45 * h, a: .004, d: .4, wet: .6 }); for (const [r, g] of [[1, .10], [1.58, .07], [2.24, .05], [3.1, .025]]) tone(t, { f: 168 * r, g: g * h, a: .003, d: 1.1 / r, wet: .7 }); },
   /* 被碰到：不是尖叫，是一瞬間什麼聲音都被吸走 */

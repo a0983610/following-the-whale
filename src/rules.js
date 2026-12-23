@@ -29,21 +29,24 @@ const K = {
   N_DECAY: 12, N_MAX: 3, N_GAP: 18, N_AHEAD: 42,            // 吵：幾秒消掉大半、超過多少招來影、兩隻至少隔幾秒、從前面多遠浮上來
   W_SING: 13, W_AHEAD: 36, W_UP: 20, W_GLOW: 6, W_SPEED: 9, // 鯨：隔幾秒唱一聲、游在前面多遠、谷底上面多高、回應後亮幾秒、最快每秒幾公尺
   START: 50, RESCUE: 50,                                    // 出發時的電、被托回來時的電。現在只有一段路，滿電太寬鬆（D017）；五段串起來再回到 100
+  D_SHORT: .5, D_LONG: 1.6, D_GAP: .5,                      // 對唱：鯨唱短音、長音各幾秒、中間隔幾秒
+  D_COME: 3.8, D_MINE: .25, D_IDLE: 9, D_HALF: 4,           // 停下來幾秒才開始唱、玩家兩聲至少隔幾秒、多久沒唱牠就再唱一次、唱一半停多久
+  D_THINK: .8, D_NO: 1.6, D_YES: 12, CHORUS: 22,            // 唱完停半拍才揭曉、搖頭幾秒、唱對的那一幕幾秒、回多少電
   E_DARK: 2.2, E_RISE: 4.2, E_FADE: 1.4,                    // 電用完：全黑幾秒、鯨把你托起來幾秒、換地方幾秒
 };
 
 function create(map, o = {}) {
   const s = map.start, w = {
-    map, time: 0, acc: 0, state: o.wait ? 'wait' : 'run', st: 0,              // state：wait 標題、run、empty 電用完、end 到底了
+    map, time: 0, acc: 0, state: o.wait ? 'wait' : 'run', st: 0,              // state：wait 標題、run、empty 電用完、duet 對唱、end 到底了
     x: map.cx(s.z), y: map.fy(s.z) + s.h, z: s.z, yaw: 0, pitch: 0, turn: 0, lift: 0, v: 0, energy: o.energy || K.START,
     quiet: false, quietT: 0, hold: -1, armed: true, gap: 0, scrape: 0, stun: 0, safe: 0, blind: 0, noise: 0, summon: 0,
-    pulses: [], shades: [], wisps: [], whale: null, dread: 0, panic: 0,
+    pulses: [], shades: [], wisps: [], whale: null, dread: 0, panic: 0, duet: null, joy: 0,
     count: { short: 0, long: 0, hit: 0, touch: 0, rescue: 0, wisp: 0, summon: 0 }, events: [], home: { x: 0, y: 0, z: 0 },
   };
   w.yaw = Math.atan(map.bendAt(s.z)); w.pitch = Math.atan(map.dropAt(s.z)); w.home = { x: w.x, y: w.y, z: w.z, yaw: w.yaw };
   w.wisps = map.wisps.map(q => ({ x: q.x, y: q.y, z: q.z, on: true, pull: 0 }));
-  w.shades = map.shades.map(q => shade(q.x, q.y, q.z, true)); w.whale = { x: w.x, y: w.y, z: s.z + K.W_AHEAD, v: K.SPEED, sing: 5, glow: 0, answer: 0, yaw: 0, pitch: 0, ox: 0, oy: 0, stay: 0 };
-  if (o.wait) { const h = w.whale; h.z = s.z + 8; h.v = 0; h.sing = 99; h.yaw = w.yaw + .12; h.ox = map.cx(s.z) + 9 - map.cx(h.z); h.oy = s.h + 3.2 - K.W_UP; }      // 標題：牠就在旁邊，一直都在
+  w.shades = map.shades.map(q => shade(q.x, q.y, q.z, true)); w.whale = { x: w.x, y: w.y, z: 0, s: s.z + K.W_AHEAD, roll: 0, v: K.SPEED, sing: 5, glow: 0, answer: 0, yaw: 0, pitch: 0, ox: 0, oy: 0, stay: 0 };
+  if (o.wait) { const h = w.whale; h.s = s.z + 8; h.v = 0; h.sing = 99; h.yaw = w.yaw + .12; h.ox = map.cx(s.z) + 9 - map.cx(h.s); h.oy = s.h + 3.2 - K.W_UP; }      // 標題：牠就在旁邊，一直都在
   whaleAt(w);
   return w;
 }
@@ -114,14 +117,56 @@ function summon(w, dt) {
 }
 
 /* ---------- 鯨：在前面上方慢慢游，隔一陣子唱一聲 ---------- */
-function whaleAt(w) { const h = w.whale, m = w.map; h.x = m.cx(h.z) * .6 + m.cx(h.z + 14) * .4 + 6 * sin(h.z / 15 + 1) + h.ox; h.y = m.fy(h.z) + K.W_UP + 1.4 * sin(h.z / 13) + h.oy; }
+function whaleAt(w) { const h = w.whale, m = w.map; h.z = h.s; h.x = m.cx(h.s) * .6 + m.cx(h.s + 14) * .4 + 6 * sin(h.s / 15 + 1) + h.ox; h.y = m.fy(h.s) + K.W_UP + 1.4 * sin(h.s / 13) + h.oy; }      // s：游到路線的哪裡
+/* 深潭中間：船停在哪、鯨在哪等 */
+const stage = m => { const z = m.end + 8, a = Math.atan(m.bendAt(z)); return { x: m.cx(z), y: m.fy(z) + 7, z, yaw: a, fx: sin(a), fz: cos(a) }; };
+const lerpAngle = (a, b, t) => a + atan2(sin(b - a), cos(b - a)) * t;
 function whale(w, dt) {
   const h = w.whale, m = w.map; h.glow = max(0, h.glow - dt / K.W_GLOW); h.answer -= dt; if (h.free) return;                            // 救援時由 rescue 擺
   if (w.state === 'wait' || (h.stay -= dt) > 0) { whaleAt(w); h.y += .35 * sin(w.time * .5); return; } h.ox *= exp(-dt / 3); h.oy *= exp(-dt / 3.4);
-  const want = min(w.z + K.W_AHEAD, m.L + 6), gap = want - h.z, v = clamp(K.SPEED * .8 + gap * .5, gap < -12 ? 0 : .6, K.W_SPEED); h.v = damp(h.v, v, .8, dt);      // 玩家停著，牠也停下來等
-  const x = h.x, y = h.y, z = h.z; h.z += h.v * dt; whaleAt(w); const dx = h.x - x, dy = h.y - y, dz = h.z - z, l = hypot(dx, dz); if (l > .2 * dt) { h.yaw = damp(h.yaw, atan2(dx, dz), 2, dt); h.pitch = damp(h.pitch, atan2(dy, l), 1.5, dt); }
+  const want = min(w.z + K.W_AHEAD, m.song ? m.end + 26 : m.L + 6), gap = want - h.s, v = clamp(K.SPEED * .8 + gap * .5, gap < -12 ? 0 : .6, K.W_SPEED); h.v = damp(h.v, v, .8, dt);      // 玩家停著，牠也停下來等
+  whaleAt(w); const x = h.x, y = h.y, z = h.z; h.s += h.v * dt; whaleAt(w); const dx = h.x - x, dy = h.y - y, dz = h.z - z, l = hypot(dx, dz); if (l > .2 * dt) { h.py = damp(h.py ?? h.yaw, atan2(dx, dz), 2, dt); h.pitch = damp(h.pitch, atan2(dy, l), 1.5, dt); } h.yaw = h.py ?? h.yaw;
+  // 快到深潭時牠先下來、轉過身，側著等你
+  if (m.song && m.end - w.z < 50) { const k = smooth(50, 10, m.end - w.z), q = pose(w); h.x = mix(h.x, q.x, k); h.y = mix(h.y, q.y, k); h.z = mix(h.z, q.z, k); h.yaw = lerpAngle(h.yaw, q.yaw, k); h.pitch *= 1 - k; }
   if ((h.sing -= dt) <= 0) { h.sing = K.W_SING; h.glow = max(h.glow, .45); say(w, 'sing'); }
 }
+
+/* 牠在深潭裡的位置：平常側著等；唱對之後繞著船游 */
+function pose(w) {
+  const s = stage(w.map), d = w.duet, t = d && d.won ? d.wt : 0, e = max(0, t - .9), a = s.yaw + .44 * (e - 2.2 * (1 - exp(-e / 2.2))), R = mix(16, 13, smooth(1, 6, t)), bob = .5 * sin(w.time * .5);
+  return { x: s.x + sin(a) * R, y: s.y + 3.4 + bob + 1.6 * sin(e * .42) * smooth(0, 3, e), z: s.z + cos(a) * R, yaw: a + mix(1.92, Math.PI / 2, smooth(0, 4, e)), roll: .22 * smooth(0, 3, e) };
+}
+
+/* ---------- 對唱：牠唱一句，你用同一顆鍵唱回去（D014、D022） ---------- */
+function startDuet(w) {
+  w.state = 'duet'; w.st = 0; w.quiet = false; w.quietT = 0; w.hold = -1; w.gap = 0; w.noise = 0; const v = w.v; w.vel = { x: sin(w.yaw) * cos(w.pitch) * v, y: sin(w.pitch) * v, z: cos(w.yaw) * cos(w.pitch) * v };
+  w.duet = { phase: 'come', t: 0, song: w.map.song, i: 0, next: 0, on: 0, heard: [], last: 0, tries: 0, won: false, wt: 0 }; for (const s of w.shades) if (s.state !== 'leave') { s.state = 'leave'; s.t = 0; } say(w, 'duet');      // 鯨在身邊，影不靠近
+}
+/* 一個音：從唱的人身上散出一圈波。不花電、不算吵、影聽不到 */
+function note(w, whale, long) { const h = w.whale, p = whale ? { x: h.x + sin(h.yaw) * 9, y: h.y, z: h.z + cos(h.yaw) * 9 } : w; w.pulses.push({ x: p.x, y: p.y, z: p.z, t: w.time, range: whale ? (long ? 52 : 36) : (long ? 40 : 28), loud: 0, power: whale ? 1 : .8, long: !!long, told: [] }); say(w, 'note', { whale, long: !!long }); }
+function duet(w, inp, dt) {
+  const d = w.duet, s = stage(w.map), h = w.whale, go = p => { d.phase = p; d.t = 0; }; d.t += dt;
+  // 船自己滑到潭中間停下來
+  for (const k of ['x', 'y', 'z']) { w.vel[k] += (.55 * (s[k] - w[k]) - 1.5 * w.vel[k]) * dt; w[k] += w.vel[k] * dt; } w.v = damp(w.v, .4, 1, dt); w.yaw = lerpAngle(w.yaw, s.yaw, 1 - exp(-1.1 * dt)); w.pitch = damp(w.pitch, .05, 1.2, dt); w.turn = damp(w.turn, 0, 2, dt); w.lift = 0;
+  let bright = .16;
+  if (d.phase === 'come') { if (d.t > K.D_COME) { go('sing'); d.i = 0; d.next = .2; } }
+  else if (d.phase === 'sing') {
+    d.on -= dt; if ((d.next -= dt) <= 0) { if (d.i < d.song.length) { const long = d.song[d.i++]; d.on = long ? K.D_LONG : K.D_SHORT; d.next = d.on + K.D_GAP; note(w, true, long); } else { go('listen'); d.heard = []; d.last = 0; } } if (d.on > 0) bright = 1;
+  } else if (d.phase === 'listen') {
+    d.last += dt; if (inp.sing) w.hold = w.hold < 0 ? (w.armed ? 0 : -1) : w.hold + dt; else { if (w.hold >= 0 && w.gap <= 0) { const long = w.hold >= K.HOLD; note(w, false, long); d.heard.push(long); d.last = 0; w.gap = K.D_MINE; } w.hold = -1; } w.armed = !inp.sing || w.hold >= 0;
+    if (d.heard.length === d.song.length) go('think'); else if (w.hold < 0 && d.heard.length && d.last > K.D_HALF) { go('no'); say(w, 'no'); } else if (w.hold < 0 && !d.heard.length && d.last > K.D_IDLE) { go('sing'); d.i = 0; d.next = .2; }
+  } else if (d.phase === 'think') { if (d.t > K.D_THINK) { if (d.heard.every((q, i) => q === d.song[i])) { go('yes'); d.won = true; w.home = { x: s.x, y: s.y, z: s.z, yaw: s.yaw }; say(w, 'yes'); } else { go('no'); say(w, 'no'); } } }
+  else if (d.phase === 'no') { if (d.t > K.D_NO) { d.tries++; d.heard = []; go('sing'); d.i = 0; d.next = .3; } }
+  if (d.phase !== 'listen') { w.hold = -1; w.armed = !inp.sing; }
+  if (d.won) { bright = 1; chorus(w, dt); if (d.wt > K.D_YES) { w.state = 'end'; w.st = 0; say(w, 'end', { sung: true }); } }
+  h.glow = damp(h.glow, bright, bright > h.glow ? 7 : 2.6, dt); hang(w);
+}
+/* 唱對的那一幕：牠身上一圈一圈的光散出去，電回來一大截 */
+function chorus(w, dt) {
+  const d = w.duet, a = d.wt; d.wt += dt; w.joy = min(1, w.joy + dt / 2.5); if (a < 3.6) w.energy = min(100, w.energy + K.CHORUS * dt / 3.6);
+  for (const t of [.05, 1.7, 3.6, 5.8, 8.2, 10.8]) if (a <= t && d.wt > t) { const h = w.whale; w.pulses.push({ x: h.x, y: h.y, z: h.z, t: w.time, range: 95, loud: 0, power: 1.1, long: true, told: [] }); say(w, 'wave'); }
+}
+const hang = w => { const h = w.whale, q = pose(w); h.x = q.x; h.y = q.y; h.z = q.z; h.yaw = q.yaw; h.roll = q.roll; h.pitch = damp(h.pitch, 0, 1, 1 / 60); };
 
 /* ---------- 開船 ---------- */
 const slopeYaw = (m, z) => Math.atan(m.bendAt(z));
@@ -159,7 +204,7 @@ function rescue(w, dt) {
   const y = h.from + lift * lift * 1.3; w.y = y; h.y = y - 3.1 - 24 * (1 - a); w.pitch = damp(w.pitch, .05, 1.2, dt); w.yaw = damp(w.yaw, h.yaw, 1.2, dt);
   if (u > K.E_RISE + K.E_FADE) {
     const b = w.home; w.state = 'run'; w.st = 0; w.x = b.x; w.y = b.y; w.z = b.z; w.yaw = b.yaw; w.v = 1.5; w.energy = K.RESCUE; w.count.rescue++; w.noise = 0; w.summon = 6; w.pulses = []; w.quietT = 0; w.stun = w.safe = w.blind = 0; w.dread = 0;
-    w.shades = m.shades.map(q => shade(q.x, q.y, q.z, true)); w.wisps = m.wisps.map(q => ({ x: q.x, y: q.y, z: q.z, on: true, pull: 0 })); h.free = false; h.z = b.z + 13; h.v = 5; h.ox = 0; h.oy = 3 - K.W_UP; h.glow = 1; h.sing = 4; h.answer = 0; whaleAt(w); say(w, 'rescued');
+    w.shades = m.shades.map(q => shade(q.x, q.y, q.z, true)); w.wisps = m.wisps.map(q => ({ x: q.x, y: q.y, z: q.z, on: true, pull: 0 })); h.free = false; h.s = b.z + 13; h.py = h.yaw; h.v = 5; h.ox = 0; h.oy = 3 - K.W_UP; h.glow = 1; h.sing = 4; h.answer = 0; whaleAt(w); say(w, 'rescued');
   }
 }
 
@@ -173,13 +218,16 @@ function tick(w, inp, dt) {
     const q = !!inp.quiet; if (q !== w.quiet) { w.quiet = q; w.hold = -1; say(w, q ? 'quiet' : 'wake'); } w.quietT = q ? w.quietT + dt : max(0, min(w.quietT, K.NIGHT_IN) - dt * 4);
     if (inp.sing && !q) w.hold = w.hold < 0 ? (w.armed ? 0 : -1) : w.hold + dt; else { if (w.hold >= 0 && !q) ping(w, w.hold >= K.HOLD); w.hold = -1; } w.armed = !inp.sing || w.hold >= 0;      // 靜默時按著的那一下不算
     drive(w, inp, dt); wisps(w, dt); summon(w, dt); w.energy -= (q ? K.DRAIN_QUIET : K.DRAIN) * dt;
-    if (w.z > w.map.end) { w.state = 'end'; w.st = 0; w.quiet = false; w.whale.glow = 1; say(w, 'end'); }
+    if (w.z > w.map.end && w.map.song) startDuet(w);
+    else if (w.z > w.map.end) { w.state = 'end'; w.st = 0; w.quiet = false; w.whale.glow = 1; say(w, 'end'); }
     else if (w.energy <= 0) { w.energy = 0; w.state = 'empty'; w.st = 0; w.quiet = false; w.quietT = 0; w.hold = -1; say(w, 'empty'); }
   } else if (w.state === 'empty') rescue(w, dt);
+  else if (w.state === 'duet') duet(w, inp, dt);
+  else if (w.state === 'end' && w.duet) { w.duet.wt += dt; w.whale.glow = damp(w.whale.glow, .8, 2, dt); hang(w); }
   else if (w.state === 'end') { w.whale.glow = max(w.whale.glow, .9); drive(w, { turn: clamp((w.yaw - Math.atan(w.map.bendAt(w.z))) * 2, -1, 1), lift: .15 }, dt * smooth(9, 2, w.st)); }
-  shades(w, dt); whale(w, dt); carry(w);
+  shades(w, dt); if (!w.duet) whale(w, dt); carry(w);
 }
 /* 一格畫面走幾步；最多補 0.1 秒，切回分頁才不會跳一大段 */
 function advance(w, inp, dt) { w.acc += min(dt, .1); while (w.acc >= K.STEP) { w.acc -= K.STEP; tick(w, inp, K.STEP); } }
-return { K, create, begin, tick, advance, ping, lit, fade, lamp, night, hear, shade, whaleAt };
+return { K, create, begin, tick, advance, ping, lit, fade, lamp, night, hear, shade, whaleAt, startDuet, stage };
 });

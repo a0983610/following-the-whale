@@ -11,7 +11,7 @@ const { clamp } = Core, { K, lamp } = Rules, { abs, sign, min, max, atan2, hypot
 const KINDS = ['會玩', '新手', '數拍子', '狂按', '不按', '靜默', '跟鯨'], MEMORY = { 會玩: 4, 新手: 2, 狂按: 4, 不按: 4, 靜默: 4, 跟鯨: 3, 數拍子: 4 };
 
 function make(kind, seed) {
-  const memory = MEMORY[kind]; let next = 0, inp = { turn: 0, lift: 0, sing: false, quiet: false }, tap = 0, known = -1, until = 0, bait = null, side = 1, aim = [0, 5], beat = 0, seen = null, head = null; const late = [];
+  const memory = MEMORY[kind]; let next = 0, inp = { turn: 0, lift: 0, sing: false, quiet: false }, tap = 0, known = -1, until = 0, bait = null, side = 1, aim = [0, 5], beat = 0, seen = null, head = null, hum = 0, sung = 0; const late = [];
   /* 從這裡往前看，彎道後面看不到 */
   const sight = (w, d) => { const m = w.map, x = w.x; let k = 2; for (; k < d; k += 2) { const X = m.cx(w.z + k); let ok = true; for (let j = 2; j < k; j += 3) if (abs(x + (X - x) * j / k - m.cx(w.z + j)) > m.hw(w.z + j)) { ok = false; break; } if (!ok) break; } return k; };
   const sing = (w, long) => { if (w.gap > 0 || tap > 0 || w.quiet) return; tap = long ? K.HOLD + .08 : .06; inp.sing = true; };
@@ -19,6 +19,7 @@ function make(kind, seed) {
     kind,
     /* 每一步都叫；想事情每 0.1 秒一次 */
     drive(w, dt) {
+      if (w.state === 'duet') { const d = w.duet; inp = { turn: 0, lift: 0, sing: false, quiet: false }; if (d.phase !== 'listen') { hum = 0; return inp; } if (sung !== d.heard.length) { sung = d.heard.length; hum = 0; } hum += dt; inp.sing = hum > .6 && hum < .6 + (d.song[sung] ? K.HOLD + .3 : .09); return inp; }      // 對唱：照牠唱的唱回去
       if (w.state !== 'run') { inp = { turn: 0, lift: 0, sing: false, quiet: false }; tap = 0; bait = null; return inp; }
       if (tap > 0 && (tap -= dt) <= 0) inp.sing = false;
       // 剛發出去的聲波，走到哪裡就看到哪裡
@@ -66,11 +67,11 @@ function make(kind, seed) {
     },
   };
 }
-/* 從頭開到底（或電用完）。給 node 測試用 */
+/* 從頭開到深潭（或電用完）。給 node 測試用 */
 function run(kind, map, seed, o = {}) {
   const w = Rules.create(map, o), ai = make(kind, seed); const far = o.time || 900;
   while (w.time < far && w.state === 'run') { Rules.tick(w, ai.drive(w, K.STEP), K.STEP); w.events.length = 0; }
-  return { ok: w.state === 'end', t: w.time, z: w.z, energy: w.energy, count: w.count, world: w };
+  return { ok: w.state === 'duet' || w.state === 'end', t: w.time, z: w.z, energy: w.energy, count: w.count, world: w };
 }
 return { KINDS, make, run };
 });

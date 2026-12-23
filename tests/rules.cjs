@@ -1,4 +1,4 @@
-// 規則測試（M1～M18）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 10 秒
+// 規則測試（M1～M19）：純 node，不開瀏覽器。跑法：node tests/rules.cjs [M4 M11 …]，全部約 10 秒
 // 全部通過 exit 0、有失敗 exit 1、測試自己壞掉 exit 2。案例說明見 e2e測試.md
 'use strict';
 const path = require('path'), S = path.join(process.env.GAME_DIR || path.join(__dirname, '..'), 'src'), Canyon = require(S + '/canyon.js'), Rules = require(S + '/rules.js'), Pilot = require(S + '/pilot.js'), Guide = require(S + '/guide.js');
@@ -13,7 +13,7 @@ const ok = (c, m) => { if (!c) { const e = new Error(m); e.expected = true; thro
 function lane(o = {}) {
   const hw = 8.5, rocks = o.rocks || [], height = x => Math.abs(x) < hw ? 0 : 40;
   const hit = (x, y, z, r) => { let nx = 0, ny = 0, nz = 0; if (y < r) ny = 1; if (x + r > hw) nx = -1; if (x - r < -hw) nx = 1; for (const [a, b, R] of rocks) { const d = Math.hypot(x - a, z - b); if (d < R + r) { nx += (x - a) / d; nz += (z - b) / d; } } const l = Math.hypot(nx, ny, nz); return l ? { nx: nx / l, ny: ny / l, nz: nz / l } : null; };
-  return { L: 4000, end: 3990, CEIL: 10.5, seg: [{ a: 0, b: 50 }, { a: 50, b: 4000 }], start: { z: 8, h: 6 }, cx: () => 0, fy: () => 0, hw: () => hw, bendAt: () => 0, dropAt: () => 0, height, hit, wisps: o.wisps || [], shades: o.shades || [] };
+  return { L: 4000, end: o.end || 3990, song: o.song, CEIL: 10.5, seg: [{ a: 0, b: 50 }, { a: 50, b: 4000 }], start: { z: 8, h: 6 }, cx: () => 0, fy: () => 0, hw: () => hw, bendAt: () => 0, dropAt: () => 0, height, hit, wisps: o.wisps || [], shades: o.shades || [] };
 }
 const make = (o = {}, s = {}) => { const w = Rules.create(lane(o), { energy: 100 }); return Object.assign(w, { z: 100, y: 6, v: K.SPEED }, s); };
 /* 走 sec 秒；inp 可以是固定的，也可以每一步現算 */
@@ -102,6 +102,21 @@ function passable(m) {
 test('M16', '同號碼一模一樣，不同號碼真的不同，每張都有路可以走', () => {
   const sig = m => m.rocks.map(q => q.a[0].toFixed(3)).join() + m.wisps.map(q => q.x.toFixed(3)).join() + m.cx(200).toFixed(4), a = Canyon.make(7, { res: .5 }); ok(sig(a) === sig(map(7)), '同一個號碼擺出兩種'); const set = new Set(); for (let i = 1; i <= 30; i++) { const m = map(i); set.add(sig(m)); const z = passable(m); ok(!z, `圖 ${i} 在 z ${z} 被堵死`); ok(m.rocks.length > 12 && m.wisps.length > 20 && m.shades.length === 1, `圖 ${i} 岩柱 ${m.rocks.length}、光絮 ${m.wisps.length}`); for (const q of m.wisps) ok(!m.hit(q.x, q.y, q.z, 1), `圖 ${i} 有光絮埋在岩石裡`); }
   ok(set.size === 30, `30 張只有 ${set.size} 種`); const xs = Array.from({ length: 30 }, (_, i) => map(i + 1).cx(200)); return `z 200 的中線散在 ${Math.min(...xs).toFixed(0)}～${Math.max(...xs).toFixed(0)} 公尺`;
+});
+
+/* 站在深潭口，照 tune 唱回去：每個數字是按住幾秒，負的是停幾秒 */
+const duo = (tune, sec = 40, song = [false, true]) => { const w = make({ song, end: 120 }, { z: 119 }); w.energy = 50; const log = []; let k = 0, left = 0, idle = 0; for (let i = 0; i < sec / K.STEP; i++) { let sing = false; if (w.state === 'duet' && w.duet.phase === 'listen') { if (left <= 0 && idle <= 0 && k < tune.length) { if (tune[k] > 0) left = tune[k]; else idle = -tune[k]; k++; if (left > 0) idle = .3; } if (left > 0) { left -= K.STEP; sing = true; } else idle -= K.STEP; } Rules.tick(w, { sing }, K.STEP); log.push(...w.events); w.events.length = 0; if (w.duet && w.duet.phase === 'yes') break; } return { w, log, won: !!(w.duet && w.duet.won), tries: w.duet ? w.duet.tries : -1 }; };
+test('M12', '對唱：對的才過，錯了可以重來、不扣電；只比長短，不比快慢', () => {
+  const S = .08, L = .6; const right = duo([S, L]), slow = duo([.3, -2.5, 1.6]), swapped = duo([L, S], 14), same = duo([S, S], 14), half = duo([S], 14), silent = duo([], 26), retry = duo([L, S, S, L]);
+  ok(right.won && slow.won, `唱對了沒過：一般 ${right.won}、很慢 ${slow.won}`); ok(!swapped.won && !same.won && !half.won && !silent.won, `唱錯的過了：反過來 ${swapped.won}、都短 ${same.won}、一半 ${half.won}、沒唱 ${silent.won}`); ok(retry.won && retry.tries === 1, '唱錯一次之後再唱對，沒有過');
+  ok(near(swapped.w.energy, 50, .15) && swapped.tries >= 1 && right.w.count.short + right.w.count.long === 0 && right.w.noise === 0, '唱歌花了電、算進成績、或算成吵'); ok(has(half.log, 'no') >= 1, '唱一半停住，牠沒有再唱一次'); const again = silent.log.filter(e => e.name === 'note' && e.whale).length; ok(again >= 4 && silent.tries === 0, `一直不唱，牠只唱了 ${again} 個音`);
+  const many = duo([S, S, S, S, S, S], 9); ok(many.w.duet.heard.length <= 2, '唱太多聲沒有在兩個音就判斷'); const go2 = duo([L, S, S, S], 30, [true, false, false]); ok(go2.won || duo([L, S, S], 30, [true, false, false]).won, '三個音的歌唱不過');
+  const w = right.w; go(w, K.D_YES + 1); ok(w.state === 'end' && w.energy > 50 + K.CHORUS - 1, `唱完狀態 ${w.state}、電 ${w.energy.toFixed(0)}`); return `唱對回 ${(w.energy - 50).toFixed(0)}% 電`;
+});
+test('M19', '走進深潭：船自己停到中間，影離開，鯨先轉過身等著', () => {
+  const m = map(7), w = Rules.create(m, { energy: 80 }); w.z = m.end - 40; w.x = m.cx(w.z); w.y = m.fy(w.z) + 5; w.v = 5; w.whale.s = w.z + 36; w.shades = []; const ai = Pilot.make('會玩', 1); let jump = 0, turn = 0, px = null, late = false; for (let i = 0; i < 40 / K.STEP && !(w.duet && w.duet.won && w.duet.wt > 8); i++) { if (!late && w.z > m.end - .5) { late = true; const s = Rules.shade(w.x + 5, w.y, w.z + 12, true); s.hz = w.z + 12; w.shades.push(s); }      // 進潭前一刻冒出一隻
+    Rules.tick(w, ai.drive(w, K.STEP), K.STEP); w.events.length = 0; w.energy = 80; const h = w.whale; if (px) { jump = Math.max(jump, Math.hypot(h.x - px[0], h.y - px[1], h.z - px[2]) / K.STEP); turn = Math.max(turn, Math.abs(Math.atan2(Math.sin(h.yaw - px[3]), Math.cos(h.yaw - px[3]))) / K.STEP); } px = [h.x, h.y, h.z, h.yaw]; ok(!m.hit(w.x, w.y, w.z, K.R * .8), '船停進岩石裡'); }
+  const s = Rules.stage(m); ok(w.duet && w.duet.won, '自動駕駛沒有唱過'); ok(Math.hypot(w.x - s.x, w.y - s.y, w.z - s.z) < 1, '船沒有停在中間'); ok(late && !w.shades.length && !w.count.touch, '影還在，或在唱歌時碰到船'); ok(jump < 16 && turn < 1.6, `鯨會瞬間移動：最快每秒 ${jump.toFixed(0)} 公尺、轉 ${turn.toFixed(1)} 弧度`); return `鯨最快每秒 ${jump.toFixed(0)} 公尺`;
 });
 
 /* 照 inp 走，把教學說過的話依序記下來 */

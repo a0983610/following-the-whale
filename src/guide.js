@@ -36,6 +36,11 @@ const SAY = {
   empty: { text: () => '沒電了', sec: 2.2, times: 99, now: true }, carry: { text: () => '那頭鯨來接你了', sec: 4.4, times: 99, now: true }, rescued: { text: () => '牠把你帶回起點　電補回來了，再試一次', sec: 5, times: 99, now: true },
 };
 
+/* 對唱：每個階段說一句。第三次還沒對，就照著記號唱 */
+const DUET = {
+  come: () => '牠停下來等你了', sing: () => '牠在唱歌，先聽牠唱完', listen: (g, d) => d.tries >= 2 ? `照著上面的記號唱：<b>${d.song.map(q => q ? '長' : '短').join('、')}</b>` : `換你唱回去　點一下${TAP(g)}是<b>短</b>，按住再放開是<b>長</b>`, no: () => '不太一樣，牠再唱一次',
+};
+
 const create = () => ({ i: 0, on: false, t: 0, rest: .9, steer: 0, n: 0, say: null, queue: [], said: {}, kb: false, off: false, cheer: 0, show: null });
 /* 發生事情時叫一次 */
 function tell(g, name, e = {}) {
@@ -46,6 +51,7 @@ function tell(g, name, e = {}) {
 function update(g, w, dt) {
   if (g.off) return g.show = null; g.steer += (abs(w.turn) + abs(w.lift)) * dt; g.cheer -= dt;
   if (w.state === 'run') { if (w.noise > K.N_MAX * .8 && w.summon <= 0 && w.z > w.map.seg[0].b - 15) { if (!g.loud) tell(g, 'loud'); g.loud = true; } else if (w.noise < K.N_MAX * .5) g.loud = false; if (w.energy < 16) { if (!g.low) tell(g, 'low'); g.low = true; } else if (w.energy > 26) g.low = false; }
+  if (w.state === 'duet') { g.say = null; g.queue = []; g.on = false; const f = DUET[w.duet.phase]; return g.show = f ? { key: 'duet-' + w.duet.phase, text: f(g, w.duet), done: false } : null; }
   if (g.say && (g.say.t -= dt) <= 0) { g.say = null; g.rest = .5; } if (!g.say && g.queue.length) g.say = g.queue.shift();
   if (g.say && g.on && LESSONS[g.i].once) { g.i++; g.on = false; }
   if (g.say) return g.show = { key: g.say.name, text: g.say.text, done: false };
